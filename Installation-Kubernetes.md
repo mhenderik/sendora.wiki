@@ -9,6 +9,32 @@ Sendora is a **single-instance** application (SQLite): never run more than one r
 
 ## Minimal (try it)
 
+The minimal manifest asks the cluster's **default StorageClass** for a **2Gi** volume. Check first:
+
+```sh
+kubectl get storageclass      # one class should show "(default)"
+```
+
+No default class? Add `storageClassName: <name>` under the PVC's `spec:` in the manifest, or, for a test on one node, create a hostPath volume the claim binds to:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sendora-test-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: sendora, name: sendora-data }
+  hostPath:
+    path: /mnt/data/sendora
+    type: DirectoryOrCreate
+```
+
+hostPath and most NFS provisioners do not enforce the size. To really cap storage, set the default storage quota under **Admin → Settings** (for example 2 GB) after the first sign-in. With several nodes, add a `nodeAffinity` to the PV so the pod always lands on the node that holds the data.
+
 ```sh
 (umask 077; set -C; openssl rand 32 > database.key)      # back it up!
 kubectl create namespace sendora
