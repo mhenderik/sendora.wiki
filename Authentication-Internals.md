@@ -1,6 +1,6 @@
 How sign-in, second factors, external providers and sessions work inside the server, with the file and function for each rule.
 
-See also: [Request flow](Request-Flow#auth-middleware) · [Architecture](Architecture#sessions-stateless-access-tokens-rotating-refresh-tokens) · user docs in [`docs/authentication.md`](https://github.com/mhenderik/sendora/blob/main/docs/authentication.md)
+See also: [Request flow](Request-Flow#auth-middleware) · [Architecture](Architecture#sessions-stateless-access-tokens-rotating-refresh-tokens) · user docs in [Accounts and authentication](Accounts-and-Authentication)
 
 All code below is in `internal/app/` unless stated otherwise.
 

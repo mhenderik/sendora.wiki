@@ -3,15 +3,23 @@
 **Install**
 - [Docker](Installation-Docker)
 - [Docker Compose](Installation-Docker-Compose)
-- [Kubernetes](Installation-Kubernetes)
+- [Docker in depth](Docker-Deployment)
+- [Kubernetes (minimal)](Installation-Kubernetes)
+- [Kubernetes (production)](Kubernetes-Deployment)
 - [From source](Installation-From-Source)
 
-**Operate**
+**Run and administer**
 - [Configuration](Configuration)
+- [Hardening guide](Hardening-Guide)
+- [Accounts and authentication](Accounts-and-Authentication)
+- [Sharing and transfers](Sharing-and-Transfers)
+- [Email and notifications](Email-and-Notifications)
+- [Translations](Translations)
 - [Upgrades and backups](Upgrades-and-Backups)
-- [Troubleshooting](Troubleshooting)
 - [Security notes](Security-Notes)
+- [Troubleshooting](Troubleshooting)
 - [FAQ](FAQ)
+- [Screenshots](Screenshots)
 
 **Develop**
 - [Development setup](Development-Setup)

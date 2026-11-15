@@ -9,11 +9,20 @@
 | Way | Page |
 |---|---|
 | One `docker run` command (try it locally) | [Installation: Docker](Installation-Docker) |
-| Docker Compose, optionally with automatic HTTPS | [Installation: Docker Compose](Installation-Docker-Compose) |
-| Kubernetes (minimal and production) | [Installation: Kubernetes](Installation-Kubernetes) |
+| Docker Compose, optionally with automatic HTTPS | [Installation: Docker Compose](Installation-Docker-Compose) · [Docker deployment in depth](Docker-Deployment) |
+| Kubernetes: minimal try-out | [Installation: Kubernetes](Installation-Kubernetes) |
+| Kubernetes: production | [Kubernetes deployment](Kubernetes-Deployment) |
 | Build from source | [Installation: From source](Installation-From-Source) |
 
-Then: [Configuration](Configuration) · [Upgrades and backups](Upgrades-and-Backups) · [Troubleshooting](Troubleshooting) · [FAQ](FAQ)
+## Run and administer
+
+- [Configuration](Configuration): every server variable and setting, ConfigMap and secrets
+- [Hardening guide](Hardening-Guide): secure production setup for Docker and Kubernetes
+- [Accounts and authentication](Accounts-and-Authentication): users, two-step verification, Microsoft Entra ID and other providers
+- [Sharing and transfers](Sharing-and-Transfers): shares, guest uploads, limits and integrity
+- [Email and notifications](Email-and-Notifications): SMTP, templates, mail languages
+- [Translations](Translations): interface and mail languages, ready-made files
+- [Upgrades and backups](Upgrades-and-Backups) · [Security notes](Security-Notes) · [Troubleshooting](Troubleshooting) · [FAQ](FAQ) · [Screenshots](Screenshots)
 
 ## Develop
 
@@ -35,4 +44,4 @@ Start with [Development setup](Development-Setup) and [Architecture](Architectur
 - Every setting configurable through environment variables or a Kubernetes ConfigMap
 - Interface and emails translatable through JSON files ([examples](https://github.com/mhenderik/sendora/tree/main/custom-translations))
 
-The repository's [documentation folder](https://github.com/mhenderik/sendora/blob/main/docs/README.md) holds the detailed reference; this wiki is the guided tour.
+This wiki is the complete documentation; the repository keeps only short quick starts and a settings table.

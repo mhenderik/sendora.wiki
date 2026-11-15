@@ -15,7 +15,7 @@ Why the exact SQLCipher version matters:
 
 - `go.mod` replaces `github.com/mattn/go-sqlite3` with the in-repo fork `third_party/go-sqlite3`. Its file [`sqlcipher_link.go`](https://github.com/mhenderik/sendora/blob/main/third_party/go-sqlite3/sqlcipher_link.go) links through `#cgo pkg-config: sqlcipher`, so a `sqlcipher.pc` must be on the `pkg-config` search path (`PKG_CONFIG_PATH`).
 - `openCipherDB` in [`internal/store/cipher.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/cipher.go) runs `PRAGMA cipher_version` and refuses to open anything that does not start with `4.20.0 ` ("required SQLCipher 4.20.0 engine unavailable"). This also applies to the test suite.
-- Stock SQLite and `-tags libsqlite3` are not supported ([`docs/quickstart.md`](https://github.com/mhenderik/sendora/blob/main/docs/quickstart.md)).
+- Stock SQLite and `-tags libsqlite3` are not supported ([Installation: From source](Installation-From-Source)).
 - `CGO_ENABLED=1` is required for every `go build`, `go run`, `go vet` and `go test`.
 
 If you cannot install SQLCipher 4.20.0 locally, use the Dockerfile's `sqlcipher` stage as a toolchain image, exactly like CI does (see [CI-and-Releases](CI-and-Releases)):
@@ -27,7 +27,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
   sendora-sqlcipher go build -trimpath -o sendora .
 ```
 
-On macOS with Homebrew, `PKG_CONFIG_PATH="$(brew --prefix sqlcipher)/lib/pkgconfig"` is the hint given in `docs/quickstart.md`; check that the installed formula really is 4.20.0.
+On macOS with Homebrew, `PKG_CONFIG_PATH="$(brew --prefix sqlcipher)/lib/pkgconfig"` is the hint given in [Installation: From source](Installation-From-Source); check that the installed formula really is 4.20.0.
 
 ## Build the frontend first
 
@@ -91,7 +91,7 @@ To start over, stop the server and delete the data directory (and the key). Neve
 server: { proxy: { '/api': 'http://localhost:8080' } },
 ```
 
-Two terminals (from [`docs/build.md`](https://github.com/mhenderik/sendora/blob/main/docs/build.md)):
+Two terminals (see also [Installation: From source](Installation-From-Source)):
 
 ```sh
 # Terminal 1: backend (web/dist must exist once so main.go compiles)

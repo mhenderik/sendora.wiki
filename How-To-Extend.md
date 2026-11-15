@@ -18,7 +18,7 @@ Full walkthrough: [Configuration loader → Adding a new setting](Configuration-
 | 3 | Handler code | Read with `s.St.Setting*` outside transactions; typed helper with a safe fallback |
 | 4 | `internal/app/server.go` → `bootstrap` | Only if needed before login |
 | 5 | `web/src/views/admin/*.vue` | Input with `:disabled="m('my_key')"` (managed lock), translated label |
-| 6 | `docs/configuration.md` | Row in the `SENDORA_*` table |
+| 6 | wiki [Configuration](Configuration) and `docs/configuration.md` | Row in the `SENDORA_*` table |
 | 7 | `internal/app/*_test.go` | Admin API and environment variable tests |
 
 `SENDORA_MY_KEY` and `SENDORA_MY_KEY_FILE` work automatically once the key is seeded.
@@ -88,7 +88,7 @@ Never drop, rename or retype a column, and never create tables outside `internal
 4. Send it: `s.queueMail(to, "", "tpl_<event>", map[string]any{"EmailLanguage": lang, ...})` for fire-and-forget, or `deliverTemplate` when the caller must know the outcome. Links must use `emailBaseURL(r)` and be skipped when it returns false. Charge user-triggered mail with `takeMail`.
 5. Bundle import: `validateMailBundle` (`mail_bundle.go`) requires all events except the optional `welcome`; decide whether the new event is optional for older bundles and adjust.
 6. Admin UI label: `labels` in `web/src/views/admin/Emails.vue` (translated with `tr`).
-7. Docs: `docs/email.md`.
+7. Docs: [Email and notifications](Email-and-Notifications).
 
 ## Add a sign-in provider type
 
@@ -103,7 +103,7 @@ Everything is in `internal/app/providers.go` unless noted.
 | 5 | `resolveExternalUser` | Usually unchanged. Linking is by subject only; email is only used when `trust_email` is on and verified. |
 | 6 | `internal/app/config.go` | `providerFields` if the type needs a new field; `applyProviderConfig` mapping. |
 | 7 | Frontend | `web/src/views/admin/Providers.vue` form and icon; login button in `web/src/views/Login.vue`. |
-| 8 | Docs | `docs/authentication.md`, provider table in `docs/configuration.md`. |
+| 8 | Docs | [Accounts and authentication](Accounts-and-Authentication), provider table in `docs/configuration.md`. |
 | 9 | Tests | `entra_test.go` shows how identities are tested without network access. |
 
 Do not add network calls to other third parties (CONTRIBUTING rule).

@@ -1,6 +1,6 @@
 How Sendora sends email (SMTP, templates, languages, limits, the download-notification outbox) and what the periodic maintenance job does.
 
-See also: [Architecture](Architecture#background-work) · [How to extend](How-To-Extend#add-a-mail-event) · user docs [`docs/email.md`](https://github.com/mhenderik/sendora/blob/main/docs/email.md)
+See also: [Architecture](Architecture#background-work) · [How to extend](How-To-Extend#add-a-mail-event) · user docs [Email and notifications](Email-and-Notifications)
 
 All code is in `internal/app/` unless stated otherwise.
 

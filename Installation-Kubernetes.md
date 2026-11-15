@@ -55,7 +55,7 @@ The minimal manifest runs a one-time init container as root to give the volume t
 
 ## Production
 
-Follow the [Kubernetes guide](https://github.com/mhenderik/sendora/blob/main/docs/kubernetes.md). In short:
+Follow the [Kubernetes deployment](Kubernetes-Deployment). In short:
 
 1. Create the `sendora-db-key` Secret (and `sendora-secrets` for SMTP and client secrets, mounted as files and used through `_FILE` variables).
 2. Put settings in the `sendora-config` ConfigMap (`SENDORA_<SETTING>`); they are read-only in the admin screen.

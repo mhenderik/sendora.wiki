@@ -93,7 +93,7 @@ Things to know:
 - The release workflow does **not** run the tests. It relies on CI having passed on the tagged commit.
 - `latest` only moves on a tag push; a manual rebuild of an older version does not touch it.
 - A manual run checks out exactly the tag `v<version>` of the version you enter.
-- **Package visibility**: the workflow cannot set it. A new package on ghcr.io is private until it is set to public under the package settings on GitHub (also described in `docs/kubernetes.md`). This was a one-time step for `ghcr.io/mhenderik/sendora`; check it again if the package is ever recreated.
+- **Package visibility**: the workflow cannot set it. A new package on ghcr.io is private until it is set to public under the package settings on GitHub (also described in [Kubernetes deployment](Kubernetes-Deployment)). This was a one-time step for `ghcr.io/mhenderik/sendora`; check it again if the package is ever recreated.
 - Verify attestations with `docker buildx imagetools inspect ghcr.io/mhenderik/sendora:<version> --format '{{json .Provenance}}'` (and `.SBOM`).
 
 ## Versioning
@@ -111,7 +111,7 @@ Things to know:
   | release workflow | from the tag |
   | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml` | `image: ghcr.io/mhenderik/sendora:0.9.0` |
   | `deploy/compose/.env.example` | `SENDORA_VERSION=0.9.0` |
-  | `docs/quickstart-docker.md`, `docs/kubernetes.md` | example image tags |
+  | `docs/quickstart-docker.md`, `docs/quickstart-kubernetes.md` and the wiki installation pages | example image tags |
 
   The running version is shown under Admin → Statistics (`system.version` in `views/admin/Stats.vue`); the 0.9.0 changelog notes it is hidden from public endpoints.
 
@@ -131,7 +131,7 @@ Things to know:
 2. **Local checks** (optional but recommended): `node --test web/src/*.test.mjs`, `go vet ./...`, `go test -race -count=1 -timeout 40m ./...` in the toolchain container.
 3. **Manual checks** from [Testing](Testing#manual-and-black-box-checks-before-a-release) for the areas the release touches.
 4. **Changelog**: rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)`, add a fresh empty `## Unreleased` above it, review the entries.
-5. **Version references**: update `ARG VERSION` in the `Dockerfile`, image tags in `deploy/kubernetes.yaml` and `deploy/kubernetes-minimal.yaml`, `SENDORA_VERSION` in `deploy/compose/.env.example`, and the examples in `docs/quickstart-docker.md` and `docs/kubernetes.md`. Commit ("Release X.Y.Z") and let CI pass.
+5. **Version references**: update `ARG VERSION` in the `Dockerfile`, image tags in `deploy/kubernetes.yaml` and `deploy/kubernetes-minimal.yaml`, `SENDORA_VERSION` in `deploy/compose/.env.example`, and the examples in `docs/quickstart-docker.md` and [Kubernetes deployment](Kubernetes-Deployment). Commit ("Release X.Y.Z") and let CI pass.
 6. **Tag and push**:
 
    ```sh

@@ -1,30 +1,311 @@
-Keeping Sendora up to date and your data safe.
+Where Sendora keeps its data, how to back it up and restore it, how to import or migrate a database, and how to upgrade safely.
+
+This page is for administrators. For the database schema and migrations see [Data-Model-and-Migrations](Data-Model-and-Migrations).
+
+**Contents**
+
+- [The data directory](#the-data-directory)
+- [What is encrypted and what is not](#what-is-encrypted-and-what-is-not)
+- [What to back up](#what-to-back-up)
+- [Built-in database backups](#built-in-database-backups)
+- [Offline database backup with sendora-db](#offline-database-backup-with-sendora-db)
+- [Full backups](#full-backups)
+- [Restoring a full backup](#restoring-a-full-backup)
+- [Importing a database](#importing-a-database)
+- [Automatic clean-up](#automatic-clean-up)
+- [Offline plaintext-to-SQLCipher migration](#offline-plaintext-to-sqlcipher-migration)
+- [Moving between local and Docker storage](#moving-between-local-and-docker-storage)
+- [Upgrades](#upgrades)
+- [sendora-db command reference](#sendora-db-command-reference)
+
+---
+
+> **Run exactly one Sendora process per data directory.** Never run two instances, a backup tool that writes, or a migration against a data directory or database that a running instance uses, not even briefly.
+
+## The data directory
+
+All state lives in `DATA_DIR` (in the container: `/data`). Accounts survive restarts and upgrades as long as the same data directory is kept.
+
+| Path | Contents |
+| --- | --- |
+| `fileshare.db` | The SQLCipher-encrypted database: accounts, bcrypt password hashes, settings, provider links and secrets, share and file metadata, tokens, download history, mail queue |
+| `fileshare.db-wal`, `fileshare.db-shm` | SQLite write-ahead log and coordination files, when present |
+| `shares/<share id>/` | The published files, one folder per share |
+| `uploads/` | Parts of uploads that are not finished yet |
+| `branding/`, `backgrounds/` | Uploaded logo, favicon and background images |
+| `backups/` | Database-only backups (manual, automatic, pre-import), plus temporary `.pending-*` and `.import-*` files while a backup or import is being prepared |
+| `.verified-download-*` | Private temporary download snapshots, removed after serving or at the next start after a crash |
+
+Sendora creates its main directories with mode `0700` and the database and managed files with mode `0600` where it can.
+
+**Not in the data directory**, and therefore not covered by copying it:
+
+- the database key file (`SENDORA_DB_KEY_FILE`),
+- an external `JWT_SECRET`, if you set one (otherwise the signing secret is generated and stored in the database),
+- your deployment configuration (Compose file, environment, Kubernetes manifests, secrets).
+
+## What is encrypted and what is not
+
+SQLCipher encrypts:
+
+- the database, including secrets held in it (SMTP password, provider secrets, MFA secrets),
+- the page contents of the write-ahead log,
+- database backups made by current versions.
+
+SQLCipher does **not** encrypt:
+
+- shared and uploaded file bytes, upload staging,
+- branding and background images,
+- temporary download snapshots,
+- old plaintext backups,
+- all filesystem and SHM coordination metadata.
+
+Use volume or disk encryption and restricted access for the whole data directory.
+
+> **Key loss is unrecoverable.** A copied database does not contain its key. Keep a protected copy of `SENDORA_DB_KEY_FILE` off the host, separate from the backups. A backup is unreadable without the key it was made with.
 
 ## What to back up
 
-1. The **database key** (`database.key`) — separately, off the server. Without it nothing can be restored.
-2. The whole **data folder** (`/data` in the container): the database and the shared files.
-3. Your configuration (`.env`, `sendora.env`, ConfigMap, Secrets).
+| Item | Built-in database backup | Full backup |
+| --- | --- | --- |
+| Accounts, settings, shares metadata | yes | yes |
+| Shared files (`shares/`) | **no** | yes |
+| Upload parts (`uploads/`) | no | yes (optional) |
+| Branding and backgrounds | **no** | yes |
+| Database key | no | no: back up separately |
+| External `JWT_SECRET`, deployment configuration | no | no: back up separately |
 
-Admin → Backups makes encrypted **database-only** backups; they do not contain the shared files.
+A database restored without the matching files restores sign-ins but leaves old shares undownloadable.
 
-## Full backup (Docker Compose)
+## Built-in database backups
+
+**Admin → Backups** can create, download and delete database backups.
+
+- New backups use SQLCipher's keyed export to make a consistent encrypted snapshot **with the same key** as the live database, followed by integrity checks and a check that schema and content match.
+- File names: `sendora-encrypted-<timestamp>-<random>.db`. Backups written before a database import are named `sendora-preimport-...`.
+- **Automatic backups** are on by default (`backups_enabled`). The maintenance loop runs every ten minutes; it makes the first scheduled backup on a tick after startup and then roughly every 24 hours while the process keeps running. This is not a fixed daily time and not an external backup service.
+- **Retention**: after each automatic backup, only the newest **7** `sendora-encrypted-*` backups are kept (`backup_keep`; this includes backups you made by hand; `0` turns pruning off). Pre-import backups and legacy backups are never pruned automatically.
+- **Legacy backups** named `fileshare*.db` are still listed, but they are not pruned, not encrypted and not removed by any migration. Treat old plaintext backups as sensitive and retire them deliberately, only after you have verified recovery copies.
+
+Built-in backups live inside the data directory. Copy them somewhere else as well; a backup on the same volume does not protect against losing the volume.
+
+## Offline database backup with sendora-db
+
+For a verified encrypted snapshot while Sendora is stopped (for example before an upgrade):
 
 ```sh
-docker compose stop
-tar -czf sendora-backup-$(date +%F).tar.gz data
-docker compose start
+sendora-db backup \
+  -source /srv/sendora/data/fileshare.db \
+  -destination /srv/sendora-recovery/pre-upgrade.db \
+  -key-file /run/secrets/sendora/database.key
+
+sendora-db verify \
+  -source /srv/sendora-recovery/pre-upgrade.db \
+  -key-file /run/secrets/sendora/database.key
 ```
 
-On Kubernetes: scale to zero, copy the volume, scale back to one ([Kubernetes guide](https://github.com/mhenderik/sendora/blob/main/docs/kubernetes.md)).
+- Stop the application first.
+- The destination must not exist; the tool never overwrites and leaves the source unchanged.
+- The backup uses the same key as the source. Protect the recovery directory and keep the key separately.
+- `verify` prints the row counts as JSON when the database is intact.
 
-## Upgrade
+The Docker image contains the tool as `/usr/local/bin/sendora-db`. Run it in a separate, offline container, never next to a running instance on the same data.
+
+## Full backups
+
+A full recovery point contains the whole data directory plus the things kept outside it.
+
+1. **Stop** every process that uses the data directory and make sure no uploads, downloads or background jobs are running.
+2. Take an offline copy of the **entire data directory**, preserving permissions and every SQLite file present. Do **not** copy only `fileshare.db` from a live database: committed changes may still be in the write-ahead log.
+3. Save the deployment configuration and external secrets (database key, `JWT_SECRET` if set) separately.
+4. Keep a protected copy outside the application's own volume.
+5. Test the restore on an isolated copy.
+
+## Restoring a full backup
+
+1. Stop the application.
+2. Restore the database **together with the matching files**, with the correct service-user ownership (UID 10001 in the container image).
+3. Use the original key.
+4. Start **only** the restored instance.
+5. Check existing accounts, downloads of old single files and ZIPs, branding, and the settings that matter to you.
+
+Startup runs schema migrations and maintenance, so keep an untouched pre-upgrade backup before testing a new version on restored data.
+
+## Importing a database
+
+**Admin → Backups → Import database** replaces the **whole** database with a Sendora backup, from the web interface. It is meant for restoring a built-in backup or moving an instance to a new server.
+
+### Step 1: Check
+
+1. Choose an **encrypted** Sendora backup (`.db`, at most 4 GiB). Unencrypted SQLite files are refused.
+2. If the backup was made with a **different key**, enter that key (64 hexadecimal characters) or upload its 32-byte key file. The key is used only for this check, is never stored or logged, and the data is re-encrypted with this server's key.
+3. Sendora verifies the file completely without touching the live database, and shows a review.
+
+The check refuses a file that:
+
+- fails integrity checks or migrations, or has an incompatible schema,
+- comes from a **newer** Sendora version,
+- has **no administrator**,
+- is not a Sendora database,
+- contains virtual tables or generated columns,
+- contains a share ID of unknown format,
+- has two shares with the same link ID (they would share a storage folder) or duplicate usernames.
+
+The imported file is treated as untrusted input:
+
+- It is inspected without trusting its schema (`trusted_schema` off).
+- Triggers, views and extra indexes in it are dropped; only this version's own are recreated.
+- Sessions, password-reset and verification codes and the signing secret are cleared, so **everyone must sign in again**.
+- Address blocks (`ip_bans`) are cleared.
+- Unfinished upload sessions in the file are discarded.
+- Every file location is rewritten to this server's `DATA_DIR/shares/<share id>/<file name>`.
+
+The review shows the number of users, administrators, shares and files, warnings, and **how many files (in how many shares) the import references that are missing on this server**. The prepared import stays valid for **15 minutes**.
+
+### Step 2: Import
+
+1. Type `IMPORT` and enter your current password.
+2. Sendora switches to maintenance mode and writes a **pre-import backup** of the current database (`sendora-preimport-...`, listed under Backups, never pruned automatically). If that backup fails, nothing is changed.
+3. It swaps the database, clears upload staging, and **restarts itself** (the process re-executes in place; in Docker the container keeps running).
+
+### After the import
+
+- **Uploaded files are not imported.** Database backups do not contain them. Copy each share's folder into `DATA_DIR/shares/<share id>/` on this server and its downloads work. The review told you how many are missing.
+- No accounts from the current database are kept. Everyone, including you, signs in again with accounts from the imported database.
+- Login providers and settings come over exactly as they were in the file. Review them if the backup is not your own.
+- If the new database fails to open after the swap, the previous database is restored automatically at startup.
+- **To undo** a successful import, import the pre-import backup the same way (it uses this server's key).
+
+## Automatic clean-up
+
+Some default maintenance is destructive. Review it before you rely on the data directory as an archive.
+
+| What | When | Setting |
+| --- | --- | --- |
+| Unfinished upload sessions | older than 24 hours | fixed |
+| Files of expired shares | `clean_files_days` after expiry (default 7) | `auto_clean_files` (default on), `clean_files_days` |
+| Download history | older than 90 days | fixed |
+| Never-confirmed self-registrations | after 48 hours | fixed |
+| Activity log entries | after the retention period (1–24 hours) | `log_retention_hours` |
+
+## Offline plaintext-to-SQLCipher migration
+
+Only needed for a database created by an old, unencrypted version. Startup refuses a plaintext database, a wrong or missing key, or an unreadable database, **without converting or replacing anything**. `SENDORA_DB_INITIALIZE=true` is not a migration option; it only creates a new, empty database.
+
+Build `sendora-db` in the same SQLCipher/CGO environment as the server, or use `/usr/local/bin/sendora-db` from the Docker image in an isolated, offline utility container. Never run it against live application storage.
+
+1. **Stop and back up.** Stop the source service, disable automatic restarts, and confirm every process using the database has exited. Keep an untouched full offline backup of the entire data directory, including WAL/SHM files, shared files and deployment secrets. Work on an offline copy, never on the only original.
+2. **Create the key.** Create a new key if needed and back it up separately:
+
+   ```sh
+   sendora-db keygen -key-file /srv/sendora-keys/database.key
+   ```
+
+   Keep the key outside the data volume and the source tree. Export only its **path** as `SENDORA_DB_KEY_FILE`.
+3. **Snapshot, export and verify.** Make a verified standalone plaintext rollback snapshot, then a separate encrypted export. Output paths must not exist.
+
+   ```sh
+   export SENDORA_DB_KEY_FILE=/srv/sendora-keys/database.key
+   sendora-db snapshot-plaintext \
+     -source /srv/sendora-offline/fileshare.db \
+     -destination /srv/sendora-offline/rollback-plaintext.db
+   sendora-db migrate \
+     -source /srv/sendora-offline/rollback-plaintext.db \
+     -destination /srv/sendora-offline/encrypted-export.db
+   sendora-db verify -plaintext -source /srv/sendora-offline/rollback-plaintext.db
+   sendora-db verify -source /srv/sendora-offline/encrypted-export.db
+   ```
+
+   The tool uses SQLCipher's keyed export, checks that schema and content of source and export match, checks database and cipher integrity, and never overwrites output files. It **only exports**: it does not replace the source, swap files or restart the application. The plaintext rollback snapshot is sensitive; protect it like the original backup.
+4. **Cut over, still offline.** Use the verified encrypted export as the destination `fileshare.db`, with the matching `shares/` directory and correct service-user ownership. **Never** pair the exported database with old `-wal`/`-shm` files. Keep the original database and its sidecar files for rollback instead of overwriting your only copy.
+5. **Start and test.** Start exactly one instance with the new key and `SENDORA_DB_INITIALIZE=false`. Test accounts, metadata, downloads of old single files and ZIPs, settings, and recovery from an encrypted backup before retiring the source. Keep the protected plaintext rollback, the full backup and the separate key backup until your retention policy retires them.
+
+## Moving between local and Docker storage
+
+Sendora does not trust the directory recorded for a file in the database. It always looks for a file at:
+
+```
+DATA_DIR/shares/<share id>/<file name>
+```
+
+using only the file name from the database. So when you move an instance (local to Docker, Docker to Kubernetes, or to a new path), downloads keep working as long as every share folder is copied over intact under the new `shares/` directory.
+
+Steps:
+
+1. **Stop the source instance** and make sure it cannot restart. Never run source and destination against the same directory or database, even briefly.
+2. Take a full offline backup and keep it untouched. Work on a copy.
+3. Finish or abort pending uploads if possible (unfinished uploads are not worth moving).
+4. Copy the **entire data directory**, not only the `.db` file, to the new location (for the supplied Compose file that is `./sendora-data`, mounted at `/data`). Do not bring stale `-wal`/`-shm` files without the database they belong to; copying the whole stopped directory keeps them consistent.
+5. Set ownership for the new environment (UID 10001 for the container image).
+6. Configure the destination: `DATA_DIR`, the same database key, `APP_URL`, proxy settings (`SENDORA_TRUSTED_PROXIES`) and external secrets.
+7. Start **one** destination instance.
+8. Test signing in and downloading old single files and ZIPs before retiring the source. Keep the untouched backup and a rollback plan.
+
+Alternatively, create a fresh instance and use [Importing a database](#importing-a-database), then copy the share folders.
+
+Neither changing `DATA_DIR` nor any manifest copies data for you.
+
+## Upgrades
+
+Database migrations run automatically at startup and only add tables or columns. **Rolling back to an older version after an upgrade is not supported** once new columns exist; restore the backup taken before the upgrade instead.
+
+### Before every upgrade
 
 1. Read the [changelog](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md).
-2. Make a backup.
-3. Change the image version (Compose: `SENDORA_VERSION` in `.env`, then `docker compose pull && docker compose up -d`; Kubernetes: the `image:` line).
-4. Check the log. Migrations run at start and only add tables or columns.
+2. Make a verified backup: Admin → Backups (download it), or offline with `sendora-db backup` (see above). For a full recovery point, back up the whole data directory.
+3. Make sure you have the database key.
 
-Going back to an older version after an upgrade is not supported: restore the backup made before the upgrade.
+### Docker
 
-Details: [docs/backup-and-migration.md](https://github.com/mhenderik/sendora/blob/main/docs/backup-and-migration.md).
+1. Pull the new image, pinned to a version rather than `latest`: `docker pull ghcr.io/mhenderik/sendora:<version>`.
+2. Stop and remove the old container (the data stays in the volume or bind mount).
+3. Start a new container with the same volume, key secret and environment, using the new image tag.
+4. Watch the log: `docker logs -f sendora`.
+
+See [Docker-Deployment](Docker-Deployment).
+
+### Docker Compose
+
+The supplied `docker-compose.yml` builds from source. Update the source to the new release, then rebuild and restart:
+
+```sh
+docker compose up -d --build
+docker compose logs -f
+```
+
+If you changed the Compose file to use the published image, change the tag and run `docker compose up -d`. Keep `SENDORA_DB_INITIALIZE=false`.
+
+### Kubernetes
+
+1. Change the image to the new version (pin a version or digest, not `latest`) and apply.
+2. With the `Recreate` strategy the old pod stops before the new one starts.
+3. Watch the start: `kubectl -n sendora rollout status deployment/sendora` and `kubectl -n sendora logs deploy/sendora`.
+
+See [Kubernetes-Deployment](Kubernetes-Deployment).
+
+### From source
+
+Build the new version as described in [Installation-From-Source](Installation-From-Source), stop the old process, replace the binary (and `sendora-db`), and start it again with the same configuration.
+
+### After the upgrade
+
+- Sign in and check the version under Admin → Statistics.
+- Test a download of an existing share.
+- Some security or session changes can require everyone to sign in again; accounts are not affected.
+- New installations get new defaults; an upgraded database keeps its existing values (for example the old 10 GiB storage quota, see [Accounts-and-Authentication](Accounts-and-Authentication#storage-quotas)).
+
+## sendora-db command reference
+
+`sendora-db` is the offline database tool. Stop Sendora before using it. `-key-file` defaults to the `SENDORA_DB_KEY_FILE` environment variable.
+
+| Command | Purpose |
+| --- | --- |
+| `keygen -key-file <path>` | Create a new random 32-byte key file (mode 0600; refuses to overwrite) |
+| `backup -source <db> -destination <new> [-key-file]` | Verified encrypted copy with the same key |
+| `verify -source <db> [-key-file]` | Check an encrypted database; prints row counts as JSON |
+| `verify -plaintext -source <db>` | Check a legacy plaintext database |
+| `snapshot-plaintext -source <db> -destination <new>` | Verified standalone copy of a legacy plaintext database |
+| `migrate -source <plaintext db> -destination <new> [-key-file]` | Encrypted export of a plaintext database |
+| `mfa-reset -source <db> -user <name> [-key-file]` | Remove all two-step factors and sessions of one user (see [Accounts-and-Authentication](Accounts-and-Authentication#recovery)) |
+
+Destinations must not exist; the tool never replaces a database.

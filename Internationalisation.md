@@ -1,6 +1,6 @@
 How interface and email translations work in Sendora, which files and tests are involved, and how to add a translatable string.
 
-See also: [Frontend-Architecture](Frontend-Architecture), [Mail-and-Background-Jobs](Mail-and-Background-Jobs), [Testing](Testing). User-facing documentation: [`docs/translations.md`](https://github.com/mhenderik/sendora/blob/main/docs/translations.md).
+See also: [Frontend-Architecture](Frontend-Architecture), [Mail-and-Background-Jobs](Mail-and-Background-Jobs), [Testing](Testing). User-facing documentation: [Translations](Translations).
 
 ## Overview
 

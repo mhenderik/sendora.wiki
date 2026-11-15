@@ -79,7 +79,7 @@ The admin API refuses to update or delete managed providers (`providers.go` → 
 | 3. Reading | Handler code | `s.St.Setting`, `SettingBool`, `SettingInt(key, def)` — or a typed helper that falls back to a safe value on corrupt data (pattern: `idleLogoutMinutes`, `mfaGlobal`). Never call it with a transaction or rows open. |
 | 4. Public? | `server.go` → `bootstrap` | Only if the SPA needs it before login. |
 | 5. Admin UI | `web/src/views/admin/SettingsView.vue` (or `Security.vue`, `Branding.vue`, ...) | Add the input with `:disabled="m('my_key')"`; wrap labels in `t('…')`/`tr('…')`, then run `node web/scripts/i18n-keys.mjs` and add the Dutch text to `web/src/i18n/nl.json`. |
-| 6. Docs | `docs/configuration.md` | Add a row `SENDORA_MY_KEY` / default / `my_key` to the settings table (and wherever the feature is described). |
+| 6. Docs | wiki [Configuration](Configuration) and `docs/configuration.md` | Add a row `SENDORA_MY_KEY` / default / `my_key` to the settings table (and wherever the feature is described). |
 | 7. Tests | `internal/app/config_test.go`, `admin_hardening_test.go` | Valid and invalid values via `PUT /api/settings` and via the environment; managed lock. |
 
 The environment variable `SENDORA_MY_KEY` works automatically once the key is seeded — no change in `config.go` is needed. Do not pick a key whose variable name collides with a runtime variable (for example a key `trusted_proxies` would capture `SENDORA_TRUSTED_PROXIES`).
