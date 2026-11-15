@@ -1,0 +1,1 @@
+Sendora · MIT License · [Repository](https://github.com/mhenderik/sendora) · [Report a vulnerability](https://github.com/mhenderik/sendora/security) · [Changelog](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md)

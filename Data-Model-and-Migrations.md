@@ -1,0 +1,158 @@
+The database tables, how the schema evolves (additive migrations only), settings, database import sanitising, encrypted backups and the offline tool.
+
+See also: [Architecture](Architecture#database-sqlcipher-with-one-pooled-connection) · [How to extend](How-To-Extend#add-a-database-column) · [Configuration loader](Configuration-Loader)
+
+## Opening the database
+
+`internal/store/cipher.go` → `OpenEncrypted` (the only production opener, called through `OpenEncryptedRecovering`):
+
+1. Key must be 32 bytes. A missing `fileshare.db` is only created when `SENDORA_DB_INITIALIZE=true`.
+2. An existing file whose header is `SQLite format 3\0` is **plaintext** → refused ("requires offline SQLCipher migration").
+3. The file is first opened read-only to prove the key works, before any chmod, WAL PRAGMA or migration write.
+4. `openStore` (`store.go`): create data directories (0700), chmod DB/WAL/SHM to 0600, `openCipherDB`, `initSchema` (PRAGMAs + base `schema`), `runMigrations`.
+
+`store.Open` (plaintext) exists only for tests and legacy fixtures.
+
+## Tables
+
+Base tables are in the `schema` constant of [`internal/store/store.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/store.go); later columns and tables come from the `migrate*` functions.
+
+| Table | Holds | Added columns / notes (migration) |
+|---|---|---|
+| `users` | Accounts incl. guests (`is_guest`). `password_hash=''` = provider-only or guest. Triggers `users_email_insert`/`users_email_update` refuse a duplicate email (case-insensitive) for new/changed rows. | `quota_bytes`, `quota_inherits_default`, `login_failures`, `login_locked_until` (`MigratePolicy`); `mfa_policy`, `mfa_epoch` (`migrateMFA`); `pending_registration` (`migratePendingRegistration`); `language`, `ui_language` (`migrateMailLocalization`); unique `username COLLATE NOCASE` index (`migrateUsernameCase`). |
+| `settings` | `key`, `value`, `grp` — all configuration and email templates. | See [Settings and groups](#settings-and-groups). |
+| `refresh_tokens` | SHA-256 of refresh tokens, `user_id`, `expires_at`. | `issued_at` (`migrateIdle`), `session_started` (`migrateSessions`). |
+| `refresh_spent` | Rotated refresh-token hashes for reuse detection. | `migrateSessions`. |
+| `revoked_access_tokens` | Hashes of logged-out access tokens until expiry. | |
+| `password_resets` | Reset/welcome token hashes. | `kind` = `reset` or `welcome` (`MigratePolicy`). |
+| `email_verifications` | One 6-digit code per user. | |
+| `verification_attempts` | Attempt counter per user for verification codes. | **Created in `internal/app/server.go` → `New`**, not in the store; listed in `externalTables` in `import.go`. |
+| `shares` | Share metadata: `long_id` (public ID and folder name), password hash, status (`active`/`expired`), limits, expiry, `user_id` (owner), `invite_id`. | |
+| `files` | Files of a share: `name`, `full_path` (path inside the share/ZIP), `size`, `type`, `disk_path`. | `sha256`, `integrity` (`migrateIntegrity`). |
+| `downloads` | Download start records (`ip`, `file_id`, `created_at`); kept 90 days. | index `downloads_share_history` (`migrateMailLocalization`). |
+| `upload_sessions` | Resumable uploads in progress; quota reservation. | `quota_owner_id` + triggers "required" and "immutable" (`MigratePolicy`); `share_id` for append uploads (`migrateShareAppend`). |
+| `upload_files` | Declared files of a session: `idx`, `size`, `received`. | `sha256` (`migrateIntegrity`). |
+| `themes` | Colour themes, bundled and custom; one `active`. | Seeded by `seed`. |
+| `auth_providers` | Sign-in providers (type, client ID/secret, issuer, flags). | `managed` (`migrateManagedProviders`). |
+| `user_auth_providers` | Links `(provider_id, provider_user_id)` → `user_id`. | |
+| `reverse_invites` | Upload invitations; guest user per accepted invite. | `reusable`, `max_uploads`, `parent_id` (`migrateReverseOpen`). |
+| `event_log` | Optional activity log. | |
+| `user_totp`, `user_recovery_codes`, `user_webauthn` | MFA factors. | `migrateMFA`. |
+| `ip_bans` | Persistent address bans. | `migrateIPBans`. |
+| `ui_translations` | Imported UI dictionaries. | `migrateUITranslations`. |
+| `mail_languages` | Email languages (5 built-in + custom, max 32). | `migrateMailLanguages`. |
+| `download_mail_outbox` | Persistent download-notification queue. | `migrateMailLocalization`. |
+
+Time columns: values written by Go are bound by the driver as text in `SQLiteTimestampFormats[0]` (local time with offset); `DEFAULT CURRENT_TIMESTAMP` columns hold UTC without offset. Some cleanup queries compare the two kinds (see [Mail and background jobs](Mail-and-Background-Jobs#the-maintenance-job)).
+
+## Migration pattern: additive only
+
+`store.go` → `runMigrations` is the **single** ordered list, used both at startup and for imported databases (`PrepareImported`):
+
+```go
+for _, step := range []func() error{s.MigratePolicy, s.migrateIntegrity, s.migrateReverseOpen,
+    s.migrateShareAppend, s.migrateMFA, s.migrateIdle, s.migrateUITranslations, s.migrateUsernameCase,
+    s.migrateIPBans, s.migrateReplyToFormat, s.migrateSessions, s.migratePendingRegistration,
+    s.migrateManagedProviders} { ... }
+s.seed()                       // default settings and themes: INSERT OR IGNORE
+s.migrateMailLocalization()    // needs seeded template settings
+s.migrateMailLanguages()
+```
+
+There is **no** schema version number. Every step is idempotent and checks the current schema itself:
+
+```go
+rows, err := s.DB.Query("PRAGMA table_info(refresh_tokens)")   // internal/store/sessions.go
+found := false
+for rows.Next() { /* scan cid, name, type, notnull, dflt, pk */ found = found || name == "session_started" }
+err = rows.Err(); rows.Close()                                 // close BEFORE the next statement
+if !found {
+    s.DB.Exec(`ALTER TABLE refresh_tokens ADD COLUMN session_started DATETIME`)
+}
+s.DB.Exec(`CREATE TABLE IF NOT EXISTS refresh_spent (...)`)
+```
+
+Rules that follow from the code and from [`CONTRIBUTING.md`](https://github.com/mhenderik/sendora/blob/main/CONTRIBUTING.md):
+
+* **Only add.** `ALTER TABLE ... ADD COLUMN`, `CREATE TABLE/INDEX/TRIGGER IF NOT EXISTS`, `INSERT OR IGNORE`. Never drop, rename or change a column type; databases and backups from every earlier version must still open and migrate.
+* A new `NOT NULL` column needs a `DEFAULT`. Choose the default that keeps existing rows' behaviour (e.g. `pending_registration DEFAULT 0` so existing accounts are never auto-deleted).
+* Backfills only touch rows that are clearly in the old state (`UPDATE ... WHERE issued_at IS NULL` in `migrateIdle`; `refinedMailDefaults` only replaces a template that still equals the previous default).
+* A migration may refuse to start rather than silently drop data (`MigratePolicy` fails on unattributable upload reservations).
+* Close `rows` before the next statement (single connection). Multi-column steps may run in one `Tx` (`MigratePolicy`, `migrateMFA`) — then use `tx.Query`/`tx.Exec` only.
+
+### Adding a migration safely
+
+1. Write `func (s *Store) migrateXxx() error` in a new file in `internal/store/` with a comment explaining why it exists and why existing rows keep their meaning.
+2. Append it to the list in `runMigrations` (before `seed` unless it needs seeded settings).
+3. Add the column to every `SELECT`/`INSERT` that needs it. `scanUser` (`internal/app/auth.go`) scans `userCols` positionally — update both together.
+4. Test: fresh DB, DB from before the change (run the migration twice — it must be a no-op the second time), and an imported database. See `internal/store/migration_test.go` for examples.
+5. Imports: `PrepareImported` refuses tables/columns this binary does not know (`referenceSchema`), so a newer backup cannot be imported into an older binary. A table created outside the store (like `verification_attempts`) must be added to `externalTables`.
+
+## Settings and groups
+
+`settings(key, value, grp)`. Defaults: `defaults` slice in `store.go`, inserted by `seed` with `INSERT OR IGNORE` (an upgrade adds new keys, never overwrites values).
+
+| Group | Contents | Editable via |
+|---|---|---|
+| `system` | Most settings (expiry, sizes, policies, MFA, logging, ...) | `GET/PUT /api/settings`, `SENDORA_*` |
+| `ui` | Name, language, backgrounds, logo/favicon file names | same (logo/favicon only via upload endpoints) |
+| `email` | `smtp_*` | same |
+| `uploads` | `default_storage_quota_bytes` (inserted by `MigratePolicy`) | same |
+| `email_templates` | `tpl_<event>[_<lang>]`, `subj_<event>_<lang>` | `/api/email-templates` only |
+| `secret` | `jwt_secret` (group set in `app.New`) | never exposed |
+
+Access: `Store.Setting`, `SettingBool` (`"true"` case-insensitive), `SettingInt(key, def)`, `SetSetting` (upsert; **new keys get group `system`**; bumps `SettingsGen` used by the event-log cache). `putSettings` writes with its own transaction and only updates existing keys outside `secret`/`email_templates`.
+
+Settings are read from the DB on every use — there is no general cache.
+
+## Database import sanitising
+
+An uploaded database is untrusted input. Flow: `internal/app/db_import.go` → `prepareImport` (multipart: optional `key_hex`/`key_file` **before** the file; max 4 GiB) → `store.ImportDatabase` → `store.PrepareImported` → summary → `applyImport` (token + confirm word `IMPORT` + current password) → pre-import backup → swap → re-exec.
+
+[`internal/store/import.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/import.go):
+
+| Step | Function | Purpose |
+|---|---|---|
+| Re-key | `ImportDatabase` → `ExportDatabase` | Decrypts with the given key (or this store's key), verifies integrity, writes a copy encrypted with **this** server's key. Errors become safe `ImportError` messages. |
+| No elevated trust | `PrepareImported` | `PRAGMA trusted_schema=OFF`; generated columns refused. |
+| Is it Sendora? | `PrepareImported` | `users`, `settings`, `shares`, `files` must exist. |
+| Strip objects | `stripForeignObjects` | Virtual tables refused; every trigger, view and explicit index dropped; `initSchema` recreates only Sendora's own. |
+| Drop reservations | `PrepareImported` | `upload_files` and `upload_sessions` emptied (staging belongs to the old server). |
+| Migrate | `runMigrations` | Bring the copy to this version. |
+| Clear secrets | `clearImportedSecrets` | Empties `refresh_tokens`, `password_resets`, `email_verifications`, `revoked_access_tokens`, `verification_attempts`, `ip_bans`, `refresh_spent`; deletes `jwt_secret`. MFA factors stay. |
+| Uniqueness | `PrepareImported` | Unique indexes on `shares.long_id` and `users.username`. |
+| Path containment | `rebaseImportedFiles` | Every `long_id` must pass `ValidLongID`; every `disk_path` is rewritten to `DATA_DIR/shares/<long_id>/<base name>` via `SharePath`. |
+| Newer version? | `PrepareImported` | Any table/column unknown to `referenceSchema` (this binary's schema built in a temp DB) → refused. |
+| Lock-out guard | `PrepareImported` | At least one non-guest admin required. |
+| Finalise | `PrepareImported` | WAL checkpoint, `VerifyDatabase`, chmod 0600. |
+
+Apply and recovery: `runImportSwap` stops HTTP and jobs (`importStop` from `main.go`), closes the store, `SwapImportedDatabase` (marker `import-pending`, old DB → `fileshare.db.pre-import`, new file in place, fsync, clear `uploads/`), then `syscall.Exec` of itself. At the next start `OpenEncryptedRecovering` removes marker and pre-import copy if the new DB opens, otherwise restores the previous DB.
+
+Uploaded files are not part of the database; the summary reports missing share folders (`ScanImportedCopy`).
+
+## Backups and SQLCipher
+
+`internal/app/admin.go` → `makeBackupAs` → `store.ExportEncryptedBackup` → `exportConnection` (`cipher.go`):
+
+1. Create the destination exclusively (`O_EXCL`, 0600).
+2. On a dedicated `db.Conn` (the single connection — all other DB users wait during a backup): `ATTACH ... AS encrypted_export KEY x'..'`, `BEGIN`, `SELECT sqlcipher_export('encrypted_export')`, copy `user_version`/`application_id`.
+3. Compare `databaseDigest` of source and export (schema, every row and column) inside the same snapshot.
+4. Re-open the export with the key and run `cipher_integrity_check`, `integrity_check`, `foreign_key_check`; opening it **without** a key must fail.
+5. fsync. The app writes to `backups/.pending-<name>` and renames to `sendora-encrypted-YYYYMMDD-HHMMSS-<12 hex>.db`.
+
+Backups use the live key: keep the key file to restore them. Automatic pruning (`jobs.go` → `pruneBackups`) keeps `backup_keep` files matching `sendora-encrypted-*` only; `sendora-preimport-*` and legacy `fileshare-*` are never pruned. Share files on disk are not in the backup.
+
+## The offline tool: `sendora-db`
+
+[`cmd/sendora-db/main.go`](https://github.com/mhenderik/sendora/blob/main/cmd/sendora-db/main.go). Stop the application first; outputs must not exist yet.
+
+| Command | Flags | Calls | Effect |
+|---|---|---|---|
+| `keygen` | `-key-file` | — | New 32-byte random key file (0600, `O_EXCL`). |
+| `migrate` | `-source -destination -key-file` | `ExportDatabase(src, dst, nil, key)` | Plaintext legacy DB → new encrypted DB. Source unchanged. |
+| `backup` | `-source -destination -key-file` | `ExportDatabase(src, dst, key, key)` | Verified encrypted copy. |
+| `snapshot-plaintext` | `-source -destination` | `SnapshotPlaintext` | `VACUUM INTO` rollback copy of a **plaintext** legacy DB, digest-verified. |
+| `verify` | `-source [-key-file] [-plaintext]` | `VerifyDatabase` | Integrity checks; prints row counts of `users`, `shares`, `files`, `upload_sessions` as JSON. |
+| `mfa-reset` | `-source -key-file -user` | `ResetUserMFA` | Removes a user's factors and sessions, bumps `mfa_epoch`, clears lockout. |
+
+`-key-file` defaults to `SENDORA_DB_KEY_FILE`.

@@ -1,0 +1,19 @@
+Common problems and their causes.
+
+| Symptom | Cause and fix |
+|---|---|
+| `database missing; explicit initialization required` | New, empty data folder: start once with `SENDORA_DB_INITIALIZE=true` |
+| `database key must be a restricted regular file` | Key readable by others or wrong owner: `chmod 0440` (container) or `0600`, owned by you/root |
+| `required SQLCipher 4.20.0 engine unavailable` | Built against another SQLite; use the official image or build SQLCipher 4.20.0 |
+| `chmod /data: operation not permitted` | Data folder not owned by UID 10001: `chown 10001:10001`, or the init container on local Kubernetes |
+| `configuration: SENDORA_…` at start | A configured value is invalid, or a `_FILE` points to a missing file |
+| Setup page asks for a code | Read it from the log (`docker logs …`, `kubectl logs …`, look for `setup code`) |
+| Sign-in returns 403 "cross-origin request refused" | You open Sendora on another address than `APP_URL` (e.g. `127.0.0.1` vs `localhost`) |
+| Links in emails point to localhost | `APP_URL` is not the public HTTPS address |
+| Everybody is rate limited or blocked together | Behind a proxy without `SENDORA_TRUSTED_PROXIES` |
+| Locked out after enabling "external login only" | Start with `SENDORA_FORCE_LOCAL_LOGIN=true`, fix the provider, remove the variable |
+| Blocked your own address | Admin → Security → Unblock, add your network to the allowlist, or start with `SENDORA_DISABLE_IP_BANS=true` |
+| Lost two-step verification | Use a recovery code; an admin can reset it; offline: `sendora-db mfa-reset` |
+| Gmail shows another sender | Gmail replaces From addresses that are not a verified *Send mail as* alias |
+| Entra: `AADSTS700016` application not found | Client ID is the Object ID; use the Application (client) ID |
+| Entra: redirect URI rejected | Register exactly the callback URL shown in Admin → Login providers (Web platform); Entra accepts `http://` only for `localhost` |
