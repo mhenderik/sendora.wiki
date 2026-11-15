@@ -878,7 +878,7 @@ It **never** records IP addresses, passwords, codes, tokens, typed usernames of 
 | Legitimate users or you are blocked | Admin → Security → **Unblock**. If you cannot reach it: start with `SENDORA_DISABLE_IP_BANS=true`, unblock, remove the variable. Add your network to the allowlist. |
 | Account locked after failed passwords | Admin → Users → **unlock login**. |
 | User lost their authenticator | Use a recovery code; otherwise Admin → Users → **reset MFA** (removes all factors and signs out all sessions). |
-| The only administrator is locked out of MFA | Stop Sendora, then run offline: `sendora-db mfa-reset -source /data/fileshare.db -key-file /run/secrets/sendora_db_key -user <name>`. Start Sendora again. |
+| The only administrator is locked out of MFA | Stop Sendora, then run offline: `sendora-db mfa-reset -source /data/sendora.db -key-file /run/secrets/sendora_db_key -user <name>`. Start Sendora again. |
 | Account suspected compromised | Admin → Users → **force password reset** (deletes all its refresh tokens and invalidates existing access tokens immediately; the user must set a new password), or set a new password for it, which also invalidates its sessions. Reset its MFA if factors may be compromised. For external-login-only accounts, disable the user at the provider and remove the link or delete the account. |
 | Sign everybody out | Set or change `JWT_SECRET` and restart. Accounts are unaffected. |
 | SMTP or provider secret leaked | Rotate it at the mail provider or identity provider, update the Secret or file, restart. Provider type, client ID and issuer cannot change while accounts are linked; the secret can. |

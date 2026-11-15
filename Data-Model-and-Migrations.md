@@ -6,7 +6,7 @@ See also: [Architecture](Architecture#database-sqlcipher-with-one-pooled-connect
 
 `internal/store/cipher.go` → `OpenEncrypted` (the only production opener, called through `OpenEncryptedRecovering`):
 
-1. Key must be 32 bytes. A missing `fileshare.db` is only created when `SENDORA_DB_INITIALIZE=true`.
+1. Key must be 32 bytes. A missing `sendora.db` is only created when `SENDORA_DB_INITIALIZE=true`. Every opener resolves the path through `store.DBPath` (`internal/store/dbfile.go`), which first renames a 0.9.0 `fileshare.db` and its sidecars once (sidecars before the main file, so an interrupted rename resumes; both names present is an error).
 2. An existing file whose header is `SQLite format 3\0` is **plaintext** → refused ("requires offline SQLCipher migration").
 3. The file is first opened read-only to prove the key works, before any chmod, WAL PRAGMA or migration write.
 4. `openStore` (`store.go`): create data directories (0700), chmod DB/WAL/SHM to 0600, `openCipherDB`, `initSchema` (PRAGMAs + base `schema`), `runMigrations`.
@@ -126,7 +126,7 @@ An uploaded database is untrusted input. Flow: `internal/app/db_import.go` → `
 | Lock-out guard | `PrepareImported` | At least one non-guest admin required. |
 | Finalise | `PrepareImported` | WAL checkpoint, `VerifyDatabase`, chmod 0600. |
 
-Apply and recovery: `runImportSwap` stops HTTP and jobs (`importStop` from `main.go`), closes the store, `SwapImportedDatabase` (marker `import-pending`, old DB → `fileshare.db.pre-import`, new file in place, fsync, clear `uploads/`), then `syscall.Exec` of itself. At the next start `OpenEncryptedRecovering` removes marker and pre-import copy if the new DB opens, otherwise restores the previous DB.
+Apply and recovery: `runImportSwap` stops HTTP and jobs (`importStop` from `main.go`), closes the store, `SwapImportedDatabase` (marker `import-pending`, old DB → `sendora.db.pre-import`, new file in place, fsync, clear `uploads/`), then `syscall.Exec` of itself. At the next start `OpenEncryptedRecovering` removes marker and pre-import copy if the new DB opens, otherwise restores the previous DB.
 
 Uploaded files are not part of the database; the summary reports missing share folders (`ScanImportedCopy`).
 
@@ -140,7 +140,7 @@ Uploaded files are not part of the database; the summary reports missing share f
 4. Re-open the export with the key and run `cipher_integrity_check`, `integrity_check`, `foreign_key_check`; opening it **without** a key must fail.
 5. fsync. The app writes to `backups/.pending-<name>` and renames to `sendora-encrypted-YYYYMMDD-HHMMSS-<12 hex>.db`.
 
-Backups use the live key: keep the key file to restore them. Automatic pruning (`jobs.go` → `pruneBackups`) keeps `backup_keep` files matching `sendora-encrypted-*` only; `sendora-preimport-*` and legacy `fileshare-*` are never pruned. Share files on disk are not in the backup.
+Backups use the live key: keep the key file to restore them. Automatic pruning (`jobs.go` → `pruneBackups`) keeps `backup_keep` files matching `sendora-encrypted-*` only; `sendora-preimport-*` and `sendora-plain-*` (plaintext test fixtures) are never pruned. Share files on disk are not in the backup.
 
 ## The offline tool: `sendora-db`
 

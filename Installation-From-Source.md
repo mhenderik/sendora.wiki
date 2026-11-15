@@ -273,7 +273,7 @@ sendora-db keygen|migrate|backup|snapshot-plaintext|verify|mfa-reset [flags]
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `-source` | database file to read (`fileshare.db` in the data directory) | none |
+| `-source` | database file to read (`sendora.db` in the data directory) | none |
 | `-destination` | new output file; must not exist | none |
 | `-key-file` | the external 32-byte key file | value of `SENDORA_DB_KEY_FILE` |
 | `-plaintext` | for `verify` only: the source is a legacy unencrypted database | `false` |
@@ -302,7 +302,7 @@ Offline verified backup and check (Sendora stopped):
 
 ```sh
 sendora-db backup \
-  -source /srv/sendora/data/fileshare.db \
+  -source /srv/sendora/data/sendora.db \
   -destination /srv/sendora-recovery/pre-upgrade.db \
   -key-file /run/secrets/sendora/database.key
 sendora-db verify \
@@ -315,7 +315,7 @@ Protect the recovery directory and keep the key separately. A database backup do
 Recover a locked-out administrator when no other administrator can reset their MFA (Sendora stopped):
 
 ```sh
-sendora-db mfa-reset -source /srv/sendora/data/fileshare.db \
+sendora-db mfa-reset -source /srv/sendora/data/sendora.db \
   -key-file /run/secrets/sendora/database.key -user admin
 ```
 
@@ -335,7 +335,7 @@ Older Sendora versions stored the database unencrypted. Start-up rejects an exis
    ```sh
    export SENDORA_DB_KEY_FILE="$HOME/.config/sendora/database.key"
    sendora-db snapshot-plaintext \
-     -source /srv/sendora-offline/fileshare.db \
+     -source /srv/sendora-offline/sendora.db \
      -destination /srv/sendora-offline/rollback-plaintext.db
    sendora-db migrate \
      -source /srv/sendora-offline/rollback-plaintext.db \
@@ -346,7 +346,7 @@ Older Sendora versions stored the database unencrypted. Start-up rejects an exis
 
    The tool uses SQLCipher's keyed export, verifies schema and content equivalence, checks database and cipher integrity and refuses to overwrite files. It is **export-only**: it does not replace the source, swap database files or restart the application. The plaintext rollback snapshot is sensitive data; protect it and the original full backup.
 4. Perform the cutover manually, still offline:
-   - Use the verified encrypted export as the destination `fileshare.db`, together with the matching file storage, owned by the service user (UID 10001 in containers).
+   - Use the verified encrypted export as the destination `sendora.db`, together with the matching file storage, owned by the service user (UID 10001 in containers).
    - **Never pair the exported database with old `-wal`/`-shm` files**; remove those from the destination.
    - Keep the original database and its sidecar files for rollback rather than overwriting your only copy.
    - Shared files are found under `DATA_DIR/shares/<share id>/` by the base name recorded for each file, so keep every share folder intact when you move storage.

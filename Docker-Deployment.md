@@ -515,7 +515,7 @@ sudo tar -czpf sendora-backup-$(date +%F).tar.gz data
 docker compose start
 ```
 
-- Stop first: copying a live database can miss changes still in `fileshare.db-wal`.
+- Stop first: copying a live database can miss changes still in `sendora.db-wal`.
 - Use `sudo` and `-p` on Linux so the archive can read the UID 10001 files and keeps their ownership.
 - Store backups outside the server, protected; they contain unencrypted shared files.
 - Restore into a folder owned by UID 10001, with the **same key**, and start with `SENDORA_DB_INITIALIZE=false`.
@@ -532,13 +532,13 @@ The image includes `sendora-db` for verified offline backups, verification, plai
 docker compose stop sendora
 mkdir -p recovery && sudo chown 10001:10001 recovery
 docker compose run --rm --no-deps -v "$PWD/recovery:/recovery" --entrypoint sendora-db sendora \
-  backup -source /data/fileshare.db -destination /recovery/pre-upgrade.db
+  backup -source /data/sendora.db -destination /recovery/pre-upgrade.db
 docker compose run --rm --no-deps -v "$PWD/recovery:/recovery" --entrypoint sendora-db sendora \
   verify -source /recovery/pre-upgrade.db
 docker compose start sendora
 ```
 
-`SENDORA_DB_KEY_FILE` is already set in the service, so `-key-file` can be omitted. A locked-out administrator is recovered with `... sendora mfa-reset -source /data/fileshare.db -user admin`.
+`SENDORA_DB_KEY_FILE` is already set in the service, so `-key-file` can be omitted. A locked-out administrator is recovered with `... sendora mfa-reset -source /data/sendora.db -user admin`.
 
 ---
 

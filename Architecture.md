@@ -43,7 +43,7 @@ Startup order in `main`:
 |        store.Store  (database/sql, ONE connection)                                  |
 +------------------------|-----------------------------------------|------------------+
                          v                                         v
-            DATA_DIR/fileshare.db (SQLCipher 4.20.0)   DATA_DIR/shares, uploads, backups, ...
+            DATA_DIR/sendora.db (SQLCipher 4.20.0)   DATA_DIR/shares, uploads, backups, ...
 ```
 
 ## Database: SQLCipher with ONE pooled connection
@@ -108,14 +108,14 @@ Everything persistent is in `DATA_DIR` (default `./data`, `/data` in Docker). `o
 
 ```
 DATA_DIR/
-  fileshare.db            SQLCipher database (+ -wal, -shm)
-  fileshare.db.pre-import previous database during/after an import swap (removed at next good start)
+  sendora.db            SQLCipher database (+ -wal, -shm)
+  sendora.db.pre-import previous database during/after an import swap (removed at next good start)
   import-pending          marker while an import swap is in progress
   .verified-download-*    temporary download snapshots (removed after serving and at startup)
   shares/<long_id>/       one folder per share; files stored as "<idx>_<name>"
   shares/.deleting-*      share folders moved aside for deletion (removed at startup)
   uploads/<session id>/   resumable upload staging: "<idx>.part"
-  backups/                sendora-encrypted-*.db, sendora-preimport-*.db, legacy fileshare-*.db,
+  backups/                sendora-encrypted-*.db, sendora-preimport-*.db, sendora-plain-*.db (test fixtures),
                           .pending-* (backup in progress), .import-* (import upload/prepare temp)
   branding/               logo.<ext>, favicon.<ext>
   backgrounds/            uploaded login backgrounds (random hex names)

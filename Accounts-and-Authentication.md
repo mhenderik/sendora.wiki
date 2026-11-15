@@ -256,7 +256,7 @@ Every change to your factors signs out your account's other sessions.
 
 ```sh
 sendora-db mfa-reset \
-  -source /srv/sendora/data/fileshare.db \
+  -source /srv/sendora/data/sendora.db \
   -key-file /run/secrets/sendora/database.key \
   -user admin
 ```

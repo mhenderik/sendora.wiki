@@ -255,7 +255,7 @@ Notes:
 
 NFS works poorly with Sendora and is **not recommended**:
 
-- **SQLite with WAL on network storage is not recommended.** SQLite relies on file locking and shared-memory coordination (`fileshare.db-wal`, `fileshare.db-shm`) that network file systems do not reliably provide. Corruption or locking errors are possible. Prefer block or local storage.
+- **SQLite with WAL on network storage is not recommended.** SQLite relies on file locking and shared-memory coordination (`sendora.db-wal`, `sendora.db-shm`) that network file systems do not reliably provide. Corruption or locking errors are possible. Prefer block or local storage.
 - **`root_squash` breaks the ownership init container.** With `root_squash` (the NFS default) the init container's root user is mapped to an unprivileged user, so `chown 10001:10001 /data` fails. The export must already be owned by UID 10001 on the NFS server.
 - `fsGroup` is usually not applied to NFS volumes, so group-based access cannot replace ownership either.
 - Most NFS provisioners do not enforce the PVC size; use Sendora's quota.
@@ -269,7 +269,7 @@ If you must use NFS anyway, have the storage administrator create the export dir
 The container runs without root as **UID/GID 10001** and drops all capabilities. At every start Sendora:
 
 - creates the data root and `shares/`, `uploads/`, `backups/`, `branding/`, `backgrounds/` and changes them to mode **0700**;
-- changes `fileshare.db` and any `-wal`/`-shm` files to mode **0600**.
+- changes `sendora.db` and any `-wal`/`-shm` files to mode **0600**.
 
 Changing a mode requires **ownership**. `fsGroup: 10001` can give group access when the storage driver supports it, but **is not enough by itself**: a root-owned volume root fails start-up with `chmod /data: operation not permitted`, even if it is group-writable. Do **not** use world-writable permissions.
 
@@ -703,7 +703,7 @@ Keep **full, protected backups outside the PVC**, together with the deployment c
    kubectl -n sendora get pods        # wait until no sendora pod is left
    ```
 
-2. Mount the volume in a helper pod (or on the node, for local storage) and copy the **entire** `/data` tree, including `fileshare.db-wal` and `fileshare.db-shm` if present, preserving ownership and permissions. Do not copy only `fileshare.db`: committed changes may still be in the WAL.
+2. Mount the volume in a helper pod (or on the node, for local storage) and copy the **entire** `/data` tree, including `sendora.db-wal` and `sendora.db-shm` if present, preserving ownership and permissions. Do not copy only `sendora.db`: committed changes may still be in the WAL.
 3. Scale back to exactly one replica:
 
    ```sh
@@ -751,7 +751,7 @@ spec:
   containers:
     - name: sendora-db
       image: ghcr.io/mhenderik/sendora:0.9.0   # same image as the Deployment
-      command: ["sendora-db", "verify", "-source", "/data/fileshare.db"]
+      command: ["sendora-db", "verify", "-source", "/data/sendora.db"]
       env:
         - { name: SENDORA_DB_KEY_FILE, value: /run/secrets/sendora/database.key }
       securityContext:
@@ -775,7 +775,7 @@ kubectl -n sendora delete pod sendora-maintenance
 kubectl -n sendora scale deployment/sendora --replicas=1
 ```
 
-A locked-out administrator, for example, is recovered with `command: ["sendora-db", "mfa-reset", "-source", "/data/fileshare.db", "-user", "admin"]`.
+A locked-out administrator, for example, is recovered with `command: ["sendora-db", "mfa-reset", "-source", "/data/sendora.db", "-user", "admin"]`.
 
 ---
 
