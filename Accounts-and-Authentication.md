@@ -21,6 +21,40 @@ This page is for users and administrators. For the code behind it see [Authentic
 
 ---
 
+## First-run setup code
+
+A fresh Sendora has no accounts, and whoever reaches it first could otherwise claim it. So the setup page (`/setup`) asks for a **one-time setup code** that only someone with access to the server's log (or the deployment's environment) can read.
+
+While the database contains no accounts, Sendora writes this line to its log (standard output) at every start:
+
+```
+first-run setup code: UFVZ-3CHS-6QS5 (enter it on the setup page; it changes on every restart until setup is done)
+```
+
+Enter the code on `/setup` together with the administrator's username, name, email and password. The code is not case-sensitive.
+
+### Where to read it
+
+| How you run Sendora | Command |
+|---|---|
+| Docker | `docker logs sendora 2>&1 \| grep "setup code" \| tail -1` |
+| Docker Compose | `docker compose logs sendora \| grep "setup code" \| tail -1` |
+| Kubernetes, also when Argo CD or Flux deploys it | `kubectl -n sendora logs deploy/sendora \| grep "setup code"`: the log of the running pod, not the Git repository or the ConfigMap |
+| systemd | `journalctl -u <your unit> \| grep "setup code"` |
+| From source | the terminal where you started `sendora` |
+
+### Rules
+
+- **Only while no account exists.** After the administrator is created, no code is printed and `/setup` refuses every request.
+- **A generated code changes on every restart** (12 random characters, shown as `XXXX-XXXX-XXXX`). After a restart or a pod rollout, read the **last** matching log line. If the log has rotated away, restart Sendora (for Kubernetes: `kubectl -n sendora rollout restart deploy/sendora`) to get a fresh code.
+- **Choose your own code** with the environment variable `SENDORA_SETUP_CODE` (at least 12 characters, trimmed and upper-cased). A shorter value is ignored without a warning and a generated code is used instead. A fixed code is **also printed to the log**; it only saves you from reading a changing one. Remove the variable after setup (see the [Hardening guide](Hardening-Guide)).
+- **A wrong code** gives `403 invalid setup code: use the code printed in the server log`.
+- **Brand-new data folder:** the database must be created first, so the very first start also needs `SENDORA_DB_INITIALIZE=true`. Set it back to `false` after setup.
+
+### Keep it private
+
+Until the administrator exists, **anyone who can read the log and open the setup page can take over the instance.** Finish setup right after the first start, restrict who can read pod or container logs in the meantime, and do not publish a new instance before it is set up. The setup page shows a short hint with the same places to look.
+
 ## Account types
 
 | Type | How it is created | How it signs in |
