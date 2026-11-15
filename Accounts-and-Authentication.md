@@ -28,7 +28,7 @@ A fresh Sendora has no accounts, and whoever reaches it first could otherwise cl
 While the database contains no accounts, Sendora writes this line to its log (standard output) at every start:
 
 ```
-first-run setup code: UFVZ-3CHS-6QS5 (enter it on the setup page; it changes on every restart until setup is done)
+first-run setup code: XXXX-XXXX-XXXX (enter it on the setup page; it changes on every restart until setup is done)
 ```
 
 Enter the code on `/setup` together with the administrator's username, name, email and password. The code is not case-sensitive.
