@@ -147,7 +147,7 @@ go build -trimpath -o sendora-db ./cmd/sendora-db
 ```
 
 - The binaries `sendora` and `sendora-db` in the repository root are git-ignored, as are `web/dist/` and `web/node_modules/`.
-- To embed a version number (shown to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.9.0"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
+- To embed a version number (shown to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.9.1"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
 - Frontend changes require a new frontend build **and** recompiling the executable, because the files are embedded.
 - The Go executable is dynamically linked against SQLCipher; it is not a static binary.
 

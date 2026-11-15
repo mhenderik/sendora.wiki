@@ -84,7 +84,7 @@ HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/api/
 ### Building the image yourself
 
 ```sh
-docker build --build-arg VERSION=0.9.0 -t registry.example.com/sendora:0.9.0 .
+docker build --build-arg VERSION=0.9.1 -t registry.example.com/sendora:0.9.1 .
 ```
 
 Building needs network access for the base images, npm packages, Go modules and the SQLCipher source.
@@ -156,7 +156,7 @@ The folder [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/de
 
 | Variable | Default in `.env.example` | Meaning |
 |---|---|---|
-| `SENDORA_VERSION` | `0.9.0` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
+| `SENDORA_VERSION` | `0.9.1` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
 | `SENDORA_BIND` | `127.0.0.1` | Host address the port is published on |
 | `SENDORA_PORT` | `8080` | Host port |
 | `APP_URL` | `http://localhost:8080` | Public address (links, callbacks, origin checks, secure cookies) |
@@ -481,7 +481,7 @@ docker run -d --name sendora -p 127.0.0.1:8080:8080 \
   -e SENDORA_DB_KEY_FILE=/run/secrets/database.key \
   -e SENDORA_DB_INITIALIZE=true \
   -e APP_URL=http://localhost:8080 \
-  ghcr.io/mhenderik/sendora:0.9.0
+  ghcr.io/mhenderik/sendora:0.9.1
 docker logs sendora | grep "setup code"
 ```
 

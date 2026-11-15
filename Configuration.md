@@ -32,8 +32,8 @@ These are read once at startup. None of them is stored in the database.
 | `DATA_DIR` | `./data` (Docker image: `/data`) | Root for the database (`sendora.db`), stored files and `backups/`. Sendora restricts the directory to mode `0700`, so it must be owned by the process user (UID 10001 in the image). |
 | `SENDORA_DB_KEY_FILE` | **required**, no default | Path to a regular file containing **exactly 32 raw bytes**, the database encryption key. See [Database key file](#database-key-file). Also used as the default `--key-file` of the `sendora-db` tool. |
 | `SENDORA_DB_INITIALIZE` | `false` | Only the exact value `true` allows creating a **new** encrypted database when none exists. Set it for the private first start only, then set it back to `false`. An existing plaintext database is never migrated automatically, and an existing, empty or unreadable database is never overwritten. |
-| `APP_URL` | unset | Canonical public origin, for example `https://files.example.com` (no path). Used for links in emails, OAuth/OIDC callbacks, origin checks and secure-cookie decisions. Takes precedence over the `application_url` admin setting. A trailing `/` is removed. |
-| `JWT_SECRET` | generated and stored in the database | Optional override for the session-signing secret. Must be **at least 32 characters**, otherwise Sendora refuses to start. Keep it stable and high-entropy; changing it signs everyone out. |
+| `APP_URL` | unset | Canonical public origin, for example `https://files.example.com` (no path). Used for links in emails, OAuth/OIDC callbacks, origin checks and secure-cookie decisions. Takes precedence over the `application_url` admin setting. A trailing `/` is removed. When it is a loopback address, `localhost`, `127.0.0.1` and `[::1]` on the same port are accepted as the same origin. |
+| `JWT_SECRET` | generated and stored in the database | (`JWT_SECRET_FILE`: read it from a mounted file.) Optional override for the session-signing secret. Must be **at least 32 characters**, otherwise Sendora refuses to start. Keep it stable and high-entropy; changing it signs everyone out. |
 | `SENDORA_SETUP_CODE` | generated | Optional fixed one-time code for the first-run setup page, for automated deployments. Trimmed and converted to upper case. Must be at least 12 characters; a shorter value is ignored and a random code is generated instead. Only used while no account exists. Without it, a new code is printed in the log at every start until setup is done. |
 | `SENDORA_TRUSTED_PROXIES` | unset | IPs/CIDRs (separated by commas, spaces or newlines) of reverse proxies whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are trusted, for example `10.0.0.0/8,127.0.0.1`. See [Reverse proxies](#reverse-proxies). An invalid entry stops the server. |
 | `SENDORA_FORCE_LOCAL_LOGIN` | unset | Exact value `true` re-enables local username/password sign-in even when `local_login_enabled` is `false`, without changing the database. Recovery switch for a broken external provider; a warning is logged at startup. Remove it afterwards. |
@@ -296,7 +296,7 @@ docker run -d --name sendora --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -e SENDORA_SMTP_PASSWORD_FILE=/run/secrets/smtp-password \
   -e "SENDORA_SMTP_FROM=Sendora <sendora@example.com>" \
   -e SENDORA_IDLE_LOGOUT_MINUTES=30 \
-  ghcr.io/mhenderik/sendora:0.9.0
+  ghcr.io/mhenderik/sendora:0.9.1
 ```
 
 For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate the container without it. More in [Docker Deployment](Docker-Deployment).
@@ -308,7 +308,7 @@ For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate
 ```yaml
 services:
   sendora:
-    image: ghcr.io/mhenderik/sendora:0.9.0
+    image: ghcr.io/mhenderik/sendora:0.9.1
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"

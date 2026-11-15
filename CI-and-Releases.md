@@ -100,6 +100,7 @@ Things to know:
 
 - [Semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`, tags `vX.Y.Z`.
 - **0.9.0** (2026-11-14) is the first public release: feature-complete, not declared stable. `1.0.0` is planned after more real-world use (`CHANGELOG.md`).
+- **0.9.1** (2026-11-15): documentation moved to the wiki, database renamed to `sendora.db` (automatic), `JWT_SECRET_FILE`, configuration warnings, loopback origin aliases.
 - While on 0.x: new features or behaviour changes → minor (`0.10.0`); fixes only → patch (`0.9.1`). Changes that require operator action (new required variable, offline migration) must be called out in the changelog.
 - Database migrations are additive only (`CONTRIBUTING.md`), so upgrades within the same major version must not need manual database work. See [Data-Model-and-Migrations](Data-Model-and-Migrations).
 - The version string appears in:

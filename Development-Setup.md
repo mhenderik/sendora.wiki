@@ -103,7 +103,7 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 Browse http://localhost:5173. Notes:
 
-- `APP_URL` must match the browser origin, because unsafe cross-origin requests are rejected by the security middleware.
+- `APP_URL` must match the browser origin, because unsafe cross-origin requests are rejected by the security middleware. Loopback aliases count as one origin: with `APP_URL=http://localhost:8080`, also `http://127.0.0.1:8080` and `http://[::1]:8080` work (same scheme and port; `sameOrigin` in `internal/app/security.go`). Passkeys still need the exact host, because WebAuthn binds to the hostname.
 - The proxy target is hard-coded to port 8080. If you run the backend with `PORT=9090`, change the proxy too.
 - The dev server serves `web/index.html` and `web/public/*`; production uses the embedded build through `spa()` in `internal/app/server.go`, which adds the CSP header. The dev server does **not** send that CSP, so test CSP-sensitive changes against a real build (see [Frontend-Architecture](Frontend-Architecture#csp-constraints)).
 

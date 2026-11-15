@@ -150,15 +150,15 @@ Secrets are created separately with `kubectl` and are **never stored in the mani
 
 ## Image choice and pinning
 
-- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.9.0`. The full manifest carries the comment "Not a published release: build/push your image and replace this": check that the tag exists in the registry, or build your own.
+- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.9.1`. The full manifest carries the comment "Not a published release: build/push your image and replace this": check that the tag exists in the registry, or build your own.
 - Released images are built for `linux/amd64` and `linux/arm64` (see [Releases and images](#releases-and-images)).
-- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.9.0@sha256:<digest>`.
+- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.9.1@sha256:<digest>`.
 
 To build and push your own image:
 
 ```sh
-IMAGE=registry.example.com/sendora:0.9.0
-docker build --build-arg VERSION=0.9.0 -t "$IMAGE" .
+IMAGE=registry.example.com/sendora:0.9.1
+docker build --build-arg VERSION=0.9.1 -t "$IMAGE" .
 docker push "$IMAGE"
 ```
 
@@ -750,7 +750,7 @@ spec:
     seccompProfile: { type: RuntimeDefault }
   containers:
     - name: sendora-db
-      image: ghcr.io/mhenderik/sendora:0.9.0   # same image as the Deployment
+      image: ghcr.io/mhenderik/sendora:0.9.1   # same image as the Deployment
       command: ["sendora-db", "verify", "-source", "/data/sendora.db"]
       env:
         - { name: SENDORA_DB_KEY_FILE, value: /run/secrets/sendora/database.key }
@@ -842,7 +842,7 @@ More general problems: [Troubleshooting](Troubleshooting).
 Pushing a version tag (for example `v0.9.0`) to the GitHub repository runs the release workflow ([`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)). It:
 
 - builds the image for `linux/amd64` and `linux/arm64`;
-- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.9.0`, `:0.9` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
+- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.9.1`, `:0.9` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
 - attaches provenance and an SBOM.
 
 A new package on ghcr.io is **private** until its visibility is set to public in the package settings on GitHub. For a private package, create an `imagePullSecret` with a token that has `read:packages`:
