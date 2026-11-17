@@ -1,16 +1,39 @@
 # Encryption
 
-Sendora encrypts data at rest in two layers . Both use one external key that you provide; nothing is stored in the application itself.
+Sendora encrypts data at rest in two layers: the database and the shared files. Both use one external key that you provide; the key is never stored in the data directory.
+
+| What | How | Since |
+|---|---|---|
+| Database (accounts, share metadata, settings, secrets, logs) | SQLCipher 4.20.0, AES-256-CBC with HMAC-SHA512 per page | first release |
+| Database backups | Same SQLCipher format, same key | first release |
+| Shared files | Chunked AES-256-GCM, separate key per file, derived from the database key | 0.1.2 |
+| Upload staging, temporary download snapshots, branding images, files uploaded before 0.1.2 | Not encrypted | |
+
+Not covered by Sendora: [end-to-end encryption](#what-this-protects-and-what-it-does-not). The server holds the key.
 
 ## The key
 
-`SENDORA_DB_KEY_FILE` points to a file with exactly **32 random bytes** (for example `head -c 32 /dev/urandom > db.key`). The file must be a regular file, not world-accessible or group-writable, and owned by root or the user running Sendora. The key is never logged.
+`SENDORA_DB_KEY_FILE` points to a file with exactly **32 random bytes** (for example `head -c 32 /dev/urandom > db.key`). The file must be a regular file, not world-accessible or group-writable, and owned by root or the user running Sendora. The key is never logged and never written into a connection string.
 
-Whoever has this key can read everything. Keep a copy somewhere safe: without it neither the database nor the stored files can be recovered.
+- **Generate it randomly.** The key is used as it is, as an encryption key, and not stretched like a password. Sendora checks the length (32 bytes) but cannot tell a random key from a weak one, so never type one in or reuse a password.
+- **Keep it apart from the data.** A copy of the data volume together with the key file is a copy of everything. In Docker use a secret, in Kubernetes a `Secret` mounted read-only.
+- **Keep a backup of it** somewhere safe, away from the host: without it neither the database nor the stored files can be recovered, and nobody can help you recover them.
+- **Do not change it.** There is no key-rotation tool yet; a different key makes existing encrypted files unreadable (see [Backups, moving and keys](#backups-moving-and-keys)).
 
 ## Database: SQLCipher 4.20.0
 
-The whole database file is encrypted with SQLCipher (AES-256-CBC, HMAC-SHA512 on every 4096-byte page, random salt per file). This includes accounts, password hashes, MFA secrets, share metadata, settings (SMTP password, OIDC client secrets) and the event log. Sendora refuses to start if the SQLCipher engine is missing and never falls back to plain SQLite, and it refuses to overwrite an existing plaintext, empty or unreadable database. Backups made in the admin interface are encrypted with the same key.
+The whole database file is encrypted with SQLCipher. The parameters are the SQLCipher 4 defaults, and Sendora's tests check them against the running engine:
+
+| Setting | Value |
+|---|---|
+| Cipher | AES-256-CBC, random IV per page |
+| Page integrity | HMAC-SHA512 on every page (a modified page is detected) |
+| Page size | 4096 bytes |
+| Key | the 32 byte key file, used directly as a raw key (no key derivation; it is not a password) |
+| Salt | random per database file, stored in its first 16 bytes; the file has no readable header |
+| Crypto library | OpenSSL |
+
+The file is therefore not recognisable as an SQLite database. This includes accounts, password hashes, MFA secrets, share metadata, settings (SMTP password, OIDC client secrets) and the event log. Sendora refuses to start if the SQLCipher engine is missing and never falls back to plain SQLite, and it refuses to overwrite an existing plaintext, empty or unreadable database. Backups made in the admin interface are encrypted with the same key.
 
 ## Shared files: chunked AES-256-GCM
 
@@ -102,15 +125,47 @@ This is why adding a file is not a heavy step: there is no extra read or write c
 - Branding and background images are plain.
 - There is no per-user key and no end-to-end encryption: the server holds the key, so whoever controls the running server or the key file can read the files.
 
-### Backups, moving and keys
+## Verify it yourself
+
+You do not have to trust this page. On the server (or in the volume):
+
+```sh
+# Shared files: an encrypted file starts with "SNDF" and a version byte, then random bytes.
+head -c 16 data/shares/<share id>/<file> | xxd
+
+# The database: it must NOT start with "SQLite format 3".
+head -c 16 data/sendora.db | xxd
+
+# A readable document or image shows its normal signature instead (PK for docx/xlsx, PNG, %PDF ...).
+# Files uploaded before 0.1.2 still show it; new uploads must not.
+
+# Full check of the database with the offline tool (see Upgrades and backups):
+sendora-db verify -source data/sendora.db -key-file /path/to/db.key
+```
+
+A share file that opens with a normal signature is either from before 0.1.2 or, if it is new, a bug: please [report it](https://github.com/mhenderik/sendora/security/policy).
+
+## How this is tested
+
+The behaviour described here is covered by automated tests that run on every change (`go test ./...`):
+
+| Test | What it checks |
+|---|---|
+| `internal/filecrypt` | Round trip for sizes around the chunk boundaries (0, 1, 65535, 65536, 65537 bytes and more), seeking, wrong key, modified byte, truncation and a wrong recorded size are all refused, and two encryptions of the same data differ. |
+| `internal/app` encryption tests | With the real encrypted store: new uploads are ciphertext on disk (header, size, mode `0600`, no plaintext), the database records `enc`, the plain size and the plain SHA-256; downloads, `Range` requests, ZIP downloads and previews return the exact original bytes; appended files are encrypted; a flipped bit, a truncated or extended file, a removed header or a plain file swapped in is never served; files from before 0.1.2 still download; no upload part or download snapshot is left behind. |
+| `internal/store` | The database parameters in the table above are asserted against the engine; the database has no plain header, shows none of its content, is not opened with a missing or wrong key, and is never initialised or overwritten silently. Backups are encrypted and verified. |
+
+An independent review has not been done: see [Security notes](Security-Notes). The cryptography itself is not custom: AES-256-GCM, HKDF-SHA256 and SHA-256 come from the Go standard library, and the database engine is SQLCipher with OpenSSL. What is Sendora's own is how they are combined (the file format above), so that is the part a reviewer should look at first.
+
+## Backups, moving and keys
 
 Database backups do not contain the share files, and the files are encrypted with a key derived from the database key. To restore or move an instance, copy the share folders **and keep the same `SENDORA_DB_KEY_FILE`**. The database import re-encrypts the database with the key of the server it runs on, but it cannot re-encrypt the files: if you import into a server with a different key, files uploaded since 0.1.2 become unreadable (older plain files are not affected). Rotating the key has the same effect.
 
-### Existing installations
+## Existing installations
 
-Files uploaded before this version stay readable and are not changed. Only new uploads are encrypted. The database records per file whether it is encrypted, so old and new files can live side by side.
+Files uploaded before 0.1.2 stay readable and are not changed. Only new uploads are encrypted. The database records per file whether it is encrypted, so old and new files can live side by side.
 
-### Notes for operators
+## Notes for operators
 
 - Changing the key makes existing encrypted files unreadable. Do not rotate it without a migration (there is no tool for that yet).
 - The file key follows the database key; there is no separate file-key setting.
