@@ -1,4 +1,4 @@
-Sendora 0.9.0 with demo data (no background image, English interface).
+Sendora with demo data (no background image, English interface).
 
 
 ## Sharing

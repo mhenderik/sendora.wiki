@@ -146,7 +146,7 @@ Other skips depend on the SQLCipher build (`fts5`, generated columns in `interna
 
 The automated suite has no browser end-to-end tests. [Installation: From source](Installation-From-Source) lists what must be checked by hand. Before tagging a release:
 
-- **Built image, not `go run`**: build the Docker image (or pull the release image) and run the quick starts in `docs/` against it: one-command Docker, `deploy/compose/`, `deploy/kubernetes-minimal.yaml`. (The 0.9.0 commit notes record that all quick starts were tested against the published image.)
+- **Built image, not `go run`**: build the Docker image (or pull the release image) and run the quick starts in `docs/` against it: one-command Docker, `deploy/compose/`, `deploy/kubernetes-minimal.yaml`.
 - **First run**: key generation, `SENDORA_DB_INITIALIZE=true`, setup code from the log, restart with `false`.
 - **Browsers**: upload a large file (several GB) and a folder; cancel and resume; verified download in a Chromium browser (streams to disk) and in Firefox/Safari (128 MiB in-memory limit, then the unverified fallback).
 - **Share page**: password, expiry, download limit, QR code, preview.

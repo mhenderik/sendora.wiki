@@ -9,7 +9,7 @@ Common problems and their causes.
 | `chmod /data: operation not permitted` | Data folder not owned by UID 10001: `chown 10001:10001`, or the init container on local Kubernetes |
 | `configuration: SENDORA_…` at start | A configured value is invalid, or a `_FILE` points to a missing file |
 | Setup page asks for a code | Read it from the log (`docker logs …`, `kubectl logs …`, look for `setup code`; take the last line, it changes on every restart). Details: [First-run setup code](Accounts-and-Authentication#first-run-setup-code) |
-| Sign-in returns 403 "cross-origin request refused" | You open Sendora on another address than `APP_URL`. Since 0.9.1, `localhost`, `127.0.0.1` and `[::1]` (same scheme and port) count as one address when `APP_URL` is a loopback address; any other host must match `APP_URL` exactly |
+| Sign-in returns 403 "cross-origin request refused" | You open Sendora on another address than `APP_URL`. `localhost`, `127.0.0.1` and `[::1]` (same scheme and port) count as one address when `APP_URL` is a loopback address; any other host must match `APP_URL` exactly |
 | Links in emails point to localhost | `APP_URL` is not the public HTTPS address |
 | Everybody is rate limited or blocked together | Behind a proxy without `SENDORA_TRUSTED_PROXIES` |
 | Locked out after enabling "external login only" | Start with `SENDORA_FORCE_LOCAL_LOGIN=true`, fix the provider, remove the variable |

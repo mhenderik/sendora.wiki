@@ -122,7 +122,7 @@ Things to know:
 
 - Newest first. Work in progress goes under `## Unreleased`.
 - A release heading is `## X.Y.Z (YYYY-MM-DD)`.
-- Sub-sections as used in 0.9.0: `### Features`, `### Security`, `### Known limitations`; small entries under `Unreleased` are plain bullets, fixes start with `Fixed:`.
+- Sub-sections as used in earlier releases: `### Features`, `### Security`, `### Known limitations`; small entries under `Unreleased` are plain bullets, fixes start with `Fixed:`.
 - Write for operators: what changed for them, not which file changed. Mention new environment variables, changed defaults and required manual steps.
 - No personal data, real hostnames or credentials.
 
