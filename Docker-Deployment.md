@@ -44,7 +44,7 @@ The image is built by the multi-stage [`Dockerfile`](https://github.com/mhenderi
 |---|---|---|
 | `web` | `node:22-alpine` | `npm ci` and `npm run build` of the Vue frontend (`web/dist`) |
 | `sqlcipher` | `golang:1.26-bookworm` | Downloads **official SQLCipher 4.20.0 source** from `https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v4.20.0.tar.gz`, checks SHA-256 `38705f51b61ac0636a5fd064f9a77fafabc7227b2aa2513f1b14c8bb1102affc`, builds it with OpenSSL as `libsqlcipher.so.0` with its own header directory and `sqlcipher.pc`, builds the `sqlcipher` command-line shell, and checks `PRAGMA cipher_version` is `4.20.0` |
-| `build` | the `sqlcipher` stage | Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.1.2`) and `/sendora-db` |
+| `build` | the `sqlcipher` stage | Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.1.3`) and `/sendora-db` |
 | runtime | `debian:bookworm-slim` | The final image, below |
 
 The SQLCipher library gets its own names (library, header directory, pkg-config name) so it can never be mixed up with a system SQLite. The application also checks the engine version every time it opens a database and refuses any other engine.
@@ -84,7 +84,7 @@ HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/api/
 ### Building the image yourself
 
 ```sh
-docker build --build-arg VERSION=0.1.2 -t registry.example.com/sendora:0.1.2 .
+docker build --build-arg VERSION=0.1.3 -t registry.example.com/sendora:0.1.3 .
 ```
 
 Building needs network access for the base images, npm packages, Go modules and the SQLCipher source.
@@ -156,7 +156,7 @@ The folder [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/de
 
 | Variable | Default in `.env.example` | Meaning |
 |---|---|---|
-| `SENDORA_VERSION` | `0.1.2` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
+| `SENDORA_VERSION` | `0.1.3` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
 | `SENDORA_BIND` | `127.0.0.1` | Host address the port is published on |
 | `SENDORA_PORT` | `8080` | Host port |
 | `APP_URL` | `http://localhost:8080` | Public address (links, callbacks, origin checks, secure cookies) |
@@ -481,7 +481,7 @@ docker run -d --name sendora -p 127.0.0.1:8080:8080 \
   -e SENDORA_DB_KEY_FILE=/run/secrets/database.key \
   -e SENDORA_DB_INITIALIZE=true \
   -e APP_URL=http://localhost:8080 \
-  ghcr.io/mhenderik/sendora:0.1.2
+  ghcr.io/mhenderik/sendora:0.1.3
 docker logs sendora | grep "setup code"
 ```
 

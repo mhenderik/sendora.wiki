@@ -1,6 +1,6 @@
 The quickest way to try Sendora: one container with the published image, reachable on this machine only.
 
-**Image:** `ghcr.io/mhenderik/sendora` (amd64 and arm64). Pin a version such as `0.1.2`; see the [releases](https://github.com/mhenderik/sendora/releases).
+**Image:** `ghcr.io/mhenderik/sendora` (amd64 and arm64). Pin a version such as `0.1.3`; see the [releases](https://github.com/mhenderik/sendora/releases).
 
 ## 1. Folder and database key
 
@@ -30,7 +30,7 @@ docker run -d --name sendora -p 127.0.0.1:8080:8080 \
   -e SENDORA_DB_KEY_FILE=/run/secrets/database.key \
   -e SENDORA_DB_INITIALIZE=true \
   -e APP_URL=http://localhost:8080 \
-  ghcr.io/mhenderik/sendora:0.1.2
+  ghcr.io/mhenderik/sendora:0.1.3
 docker logs sendora | grep "setup code"
 ```
 
@@ -45,7 +45,7 @@ docker rm -f sendora
 docker run -d --name sendora --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -v "$PWD/data:/data" -v "$PWD/database.key:/run/secrets/database.key:ro" \
   -e SENDORA_DB_KEY_FILE=/run/secrets/database.key -e APP_URL=http://localhost:8080 \
-  ghcr.io/mhenderik/sendora:0.1.2
+  ghcr.io/mhenderik/sendora:0.1.3
 ```
 
 Add settings as `-e SENDORA_<SETTING>=value` ([Configuration](Configuration)). For anything beyond a local test, use [Docker Compose](Installation-Docker-Compose) with HTTPS.
