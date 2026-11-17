@@ -28,7 +28,7 @@ Base tables are in the `schema` constant of [`internal/store/store.go`](https://
 | `email_verifications` | One 6-digit code per user. | |
 | `verification_attempts` | Attempt counter per user for verification codes. | **Created in `internal/app/server.go` → `New`**, not in the store; listed in `externalTables` in `import.go`. |
 | `shares` | Share metadata: `long_id` (public ID and folder name), password hash, status (`active`/`expired`), limits, expiry, `user_id` (owner), `invite_id`. | |
-| `files` | Files of a share: `name`, `full_path` (path inside the share/ZIP), `size`, `type`, `disk_path`. | `sha256`, `integrity` (`migrateIntegrity`). |
+| `files` | Files of a share: `name`, `full_path` (path inside the share/ZIP), `size`, `type`, `disk_path`. | `sha256`, `integrity`, `enc` (`migrateIntegrity`; `enc=1` means the stored file is encrypted, see [Encryption](Encryption)). |
 | `downloads` | Download start records (`ip`, `file_id`, `created_at`); kept 90 days. | index `downloads_share_history` (`migrateMailLocalization`). |
 | `upload_sessions` | Resumable uploads in progress; quota reservation. | `quota_owner_id` + triggers "required" and "immutable" (`MigratePolicy`); `share_id` for append uploads (`migrateShareAppend`). |
 | `upload_files` | Declared files of a session: `idx`, `size`, `received`. | `sha256` (`migrateIntegrity`). |

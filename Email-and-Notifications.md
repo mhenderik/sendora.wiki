@@ -285,7 +285,7 @@ The share owner receives a **Download starts** email when a download of their sh
 
 **What is counted and reported:**
 
-- Download history is visible only to the share owner and administrators.
+- Download history is visible only to the share owner.
 - **Every served download request is counted, including Range/resume requests.** Retries can therefore use up several units of a download limit.
 - A notification records the **start of serving**, not a completed transfer, and not proof that the recipient saved, opened or read the file.
 - At most **one notification per share per minute**; further downloads in that minute are counted but do not trigger another email.

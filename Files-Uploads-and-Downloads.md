@@ -171,3 +171,11 @@ This keeps slow or stalled clients from holding upload locks or the three snapsh
 The accept answers like a login (refresh cookie + access token, `issueSession`). Guest sessions are restricted by the `auth` middleware to `GET /api/users/me` and `/api/uploads...`, and only while their invite is open. A guest may have one upload session; completing it marks the invite completed, creates a share **owned by the inviter**, and mails the inviter (`notifyInviteCompleted`, template `reverse_completed`). Turning `allow_reverse_shares` off also blocks invitations already sent (`createUpload`, `completeUpload`, `acceptInvite`).
 
 Expired, unused child invites of open links and their guests are removed by `maintain`.
+
+## Encryption of stored files
+
+Since 0.1.2 `stageUploadFile` (`uploads.go`) encrypts a finished upload while it moves from the `.part` file to `DATA_DIR/shares/<share id>/`. It uses `internal/filecrypt`: 64 KiB chunks sealed with AES-256-GCM, a per-file key from HKDF-SHA256 (master key derived from the database key, random 32-byte salt in the file header), the chunk index as nonce and a "last chunk" flag as additional data. The SHA-256 of the plaintext is computed in the same pass, so there is no second read. The `files.enc` column marks encrypted files; older files stay plain.
+
+`openStoredFile` (`shares.go`) returns a seekable plaintext reader, so `http.ServeContent`, Range requests, previews and the verified-download snapshots work unchanged. Modified, reordered or truncated files fail authentication and the download is refused with an integrity error. The unencrypted store used by tests (no key) keeps writing plain files.
+
+See [Encryption](Encryption) for the operator view.

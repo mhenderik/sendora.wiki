@@ -31,7 +31,7 @@ A **share** is a set of one or more files with its own link. To create one:
 
 Limits on text fields: share name 200 characters, description 2,000, message 10,000. Names may not contain invisible formatting or text-direction override characters (zero-width joiners are allowed).
 
-Your shares are listed under **My shares**, with their download history. Administrators see every share under Admin → All shares.
+Your shares are listed under **My shares**, with their download history. Only the uploader can see, edit, extend or delete a share and read its download history. Administrators have no access to other users' shares (there is no "All shares" page since 0.1.2); anyone who has the link (and password, if set) can still open the public share page. If an account is deleted, its shares lose their owner and nobody can manage them; they expire and are cleaned up like any other share.
 
 The share owner receives an email when a share is downloaded (at most one notification per share per minute; further downloads are still counted). See [Email-and-Notifications](Email-and-Notifications).
 

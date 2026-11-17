@@ -22,7 +22,7 @@
 - [Sharing and transfers](Sharing-and-Transfers): shares, guest uploads, limits and integrity
 - [Email and notifications](Email-and-Notifications): SMTP, templates, mail languages
 - [Translations](Translations): interface and mail languages, ready-made files
-- [Upgrades and backups](Upgrades-and-Backups) · [Security notes](Security-Notes) · [Troubleshooting](Troubleshooting) · [FAQ](FAQ) · [Screenshots](Screenshots)
+- [Upgrades and backups](Upgrades-and-Backups) · [Encryption](Encryption) · [Security notes](Security-Notes) · [Troubleshooting](Troubleshooting) · [FAQ](FAQ) · [Screenshots](Screenshots)
 
 ## Develop
 

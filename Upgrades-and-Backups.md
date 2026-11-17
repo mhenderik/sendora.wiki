@@ -54,7 +54,7 @@ SQLCipher encrypts:
 
 SQLCipher does **not** encrypt:
 
-- shared and uploaded file bytes, upload staging,
+- upload staging (share files themselves are separately encrypted since 0.1.2, see [Encryption](Encryption)),
 - branding and background images,
 - temporary download snapshots,
 - old plaintext backups,
@@ -138,7 +138,7 @@ Startup runs schema migrations and maintenance, so keep an untouched pre-upgrade
 ### Step 1: Check
 
 1. Choose an **encrypted** Sendora backup (`.db`, at most 4 GiB). Unencrypted SQLite files are refused.
-2. If the backup was made with a **different key**, enter that key (64 hexadecimal characters) or upload its 32-byte key file. The key is used only for this check, is never stored or logged, and the data is re-encrypted with this server's key.
+2. If the backup was made with a **different key**, note that the database is re-encrypted with this server's key, but **share files that were stored encrypted stay tied to the key they were uploaded with** (see [Encryption](Encryption#backups-moving-and-keys)). Moving an instance to a server with a different key makes those files unreadable. Enter that key (64 hexadecimal characters) or upload its 32-byte key file. The key is used only for this check, is never stored or logged, and the data is re-encrypted with this server's key.
 3. Sendora verifies the file completely without touching the live database, and shows a review.
 
 The check refuses a file that:
@@ -254,6 +254,15 @@ Database migrations run automatically at startup and only add tables or columns.
 1. Read the [changelog](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md).
 2. Make a verified backup: Admin → Backups (download it), or offline with `sendora-db backup` (see above). For a full recovery point, back up the whole data directory.
 3. Make sure you have the database key.
+
+### Upgrading from 0.9.x to 0.1.2
+
+Version numbering was restarted: `0.1.2` is the release after `0.9.1`, even though the number is lower. Change your pinned tag to `0.1.2` by hand; tools that compare versions will think it is older. What changes for you:
+
+- **Share files are encrypted.** Files uploaded from now on are stored encrypted ([Encryption](Encryption)); older files stay readable and unencrypted. A new column (`files.enc`) is added automatically.
+- **No way back.** Encrypted files cannot be read by 0.9.x. After the first upload with 0.1.2, rolling back needs the pre-upgrade backup, and uploads made since then would be lost.
+- **The file key follows the database key.** Keep `SENDORA_DB_KEY_FILE` unchanged. If you restore or move an instance, use the same key: the files are readable only with the key they were uploaded under.
+- **Administrators lose access to other users' shares.** The "All shares" page is gone, and admins cannot open, edit, delete or read the download history of shares they did not create.
 
 ### Docker
 

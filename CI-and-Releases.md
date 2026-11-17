@@ -67,7 +67,7 @@ on:
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
-      version: { description: "Version to build (without v), e.g. 0.9.0", required: true }
+      version: { description: "Version to build (without v), e.g. 0.1.2", required: true }
 ```
 
 Steps:
@@ -77,10 +77,10 @@ Steps:
 3. Login to `ghcr.io` with `github.actor` / `GITHUB_TOKEN`.
 4. `docker/metadata-action@v5` creates the tags for `ghcr.io/${{ github.repository }}`:
 
-   | Tag | Example for `v0.9.0` |
+   | Tag | Example for `v0.1.2` |
    |---|---|
-   | `type=semver,pattern={{version}}` | `0.9.0` |
-   | `type=semver,pattern={{major}}.{{minor}}` | `0.9` |
+   | `type=semver,pattern={{version}}` | `0.1.2` |
+   | `type=semver,pattern={{major}}.{{minor}}` | `0.1` |
    | `type=raw,value=latest,enable=...` | `latest` (only on a tag push) |
 
 5. `docker/build-push-action@v6`:
@@ -99,22 +99,22 @@ Things to know:
 ## Versioning
 
 - [Semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`, tags `vX.Y.Z`.
-- **0.9.0** (2026-11-14) is the first public release: feature-complete, not declared stable. `1.0.0` is planned after more real-world use (`CHANGELOG.md`).
-- **0.9.1** (2026-11-15): documentation moved to the wiki, database renamed to `sendora.db` (automatic), `JWT_SECRET_FILE`, configuration warnings, loopback origin aliases.
-- While on 0.x: new features or behaviour changes → minor (`0.10.0`); fixes only → patch (`0.9.1`). Changes that require operator action (new required variable, offline migration) must be called out in the changelog.
+- **Numbering was restarted at 0.1.2** (2026-11-17). The first releases were tagged `v0.9.0` and `v0.9.1`; those tags were renamed to `old/v0.9.0` and `old/v0.9.1`, and the images `ghcr.io/mhenderik/sendora:0.9.0` / `:0.9.1` stay in the registry. Anyone who pinned a `0.9.x` image has to move to a `0.1.x` tag by hand, because `0.1.2` is a lower number than `0.9.1`. The data is compatible, apart from the file encryption described in [Upgrades and backups](Upgrades-and-Backups#upgrading-from-09x-to-012).
+- **0.1.2**: encryption of shared files at rest, administrators can no longer see other users' shares, and a new floating interface with a folder tree for uploads.
+- While on 0.x: new features or behaviour changes → minor (`0.2.0`); fixes only → patch (`0.1.3`). Changes that require operator action (new required variable, offline migration) must be called out in the changelog.
 - Database migrations are additive only (`CONTRIBUTING.md`), so upgrades within the same major version must not need manual database work. See [Data-Model-and-Migrations](Data-Model-and-Migrations).
 - The version string appears in:
 
   | Place | Value |
   |---|---|
   | `main.go` | `var version = "dev"` (local builds) |
-  | `Dockerfile` | `ARG VERSION=0.9.0` (default for local `docker build`) |
+  | `Dockerfile` | `ARG VERSION=0.1.2` (default for local `docker build`) |
   | release workflow | from the tag |
-  | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml` | `image: ghcr.io/mhenderik/sendora:0.9.0` |
-  | `deploy/compose/.env.example` | `SENDORA_VERSION=0.9.0` |
+  | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml` | `image: ghcr.io/mhenderik/sendora:0.1.2` |
+  | `deploy/compose/.env.example` | `SENDORA_VERSION=0.1.2` |
   | `docs/quickstart-docker.md`, `docs/quickstart-kubernetes.md` and the wiki installation pages | example image tags |
 
-  The running version is shown under Admin → Statistics (`system.version` in `views/admin/Stats.vue`); the 0.9.0 changelog notes it is hidden from public endpoints.
+  The running version is shown under Admin → Statistics (`system.version` in `views/admin/Stats.vue`); the changelog notes it is hidden from public endpoints.
 
 ## CHANGELOG conventions
 

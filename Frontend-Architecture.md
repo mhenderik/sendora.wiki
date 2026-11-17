@@ -120,7 +120,7 @@ There are no automatic retries for network errors in `api()`; the upload code ha
 | `Login.vue`, `Register.vue`, `Forgot.vue`, `Reset.vue`, `Setup.vue`, `Invite.vue` | Account flows |
 | `Profile.vue` | Own account, password, MFA (`components/MfaSecurity.vue`) |
 | `admin/Admin.vue` | Tab bar + nested `<router-view />` |
-| `admin/*.vue` | `Stats`, `Users`, `AllShares`, `SettingsView`, `Branding`, `Themes`, `Providers`, `Emails`, `Security`, `Languages`, `Backups`, `Logs` |
+| `admin/*.vue` | `Stats`, `Users`, `SettingsView`, `Branding`, `Themes`, `Providers`, `Emails`, `Security`, `Languages`, `Backups`, `Logs` |
 
 Components: `QrCode.vue` (SVG QR code + download), `PasswordHints.vue` (live password policy hints, uses `sharepolicy.mjs`), `MfaSecurity.vue` (TOTP, recovery codes, passkeys; uses `mfa.mjs`).
 

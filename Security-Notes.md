@@ -120,7 +120,7 @@ These measures, bounded work queues and the integrity checks are **not a complet
 - **Keep first-run setup private.** Protect administrator access and service secrets.
 - **Never expose** the data directory, backups or raw SQLite files through a web server.
 - **Share and invitation URLs are bearer capabilities**, including open upload links and the QR codes that encode them. Treat them as sensitive, add passwords when appropriate, and send passwords through a separate channel. Expiry cannot revoke a copy already downloaded.
-- **Not zero-knowledge.** SQLCipher encrypts the database and new database backups, but not uploaded files, old plaintext backups or all volume metadata. The running server has the key and access to plaintext data. Use volume encryption for the whole data directory.
+- **Not zero-knowledge.** SQLCipher encrypts the database and new database backups, and since 0.1.2 new share files are encrypted too ([Encryption](Encryption)). Not encrypted: files uploaded before 0.1.2, upload staging, temporary download snapshots, branding images, old plaintext backups and some volume metadata. The running server has the key and access to plaintext data. Use volume encryption for the whole data directory.
 - **Configure the canonical public HTTPS URL** (`APP_URL`) so cookie security, origin checks, OIDC callbacks, passkeys and email links agree.
 - **Signing secret**: changing `JWT_SECRET` or applying security/session upgrades can require users to sign in again. It should never require recreating accounts.
 - **Unlock tokens in URLs**: share unlock tokens appear as `?token=` in download and preview links. Configure the reverse proxy not to log query strings if that matters to you.
@@ -161,7 +161,7 @@ Registration answers a taken email address exactly like a successful registratio
 
 **Files**
 
-- No end-to-end encryption of shared files, and no built-in encryption of uploaded files or the volume.
+- No end-to-end encryption of shared files. New share files are encrypted at rest by the server (see [Encryption](Encryption)), but there is no built-in encryption of old files, upload staging, temporary snapshots or the volume.
 - No antivirus scanning and no bandwidth quotas. Per-user storage quotas are implemented.
 - QR codes support links up to 213 bytes.
 - The gallery uses full-size images, not generated thumbnails. Previews are not checksum-verified and are unavailable for shares with a download limit. Test gallery and preview behaviour in real browsers in your deployment.

@@ -296,7 +296,7 @@ docker run -d --name sendora --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -e SENDORA_SMTP_PASSWORD_FILE=/run/secrets/smtp-password \
   -e "SENDORA_SMTP_FROM=Sendora <sendora@example.com>" \
   -e SENDORA_IDLE_LOGOUT_MINUTES=30 \
-  ghcr.io/mhenderik/sendora:0.9.1
+  ghcr.io/mhenderik/sendora:0.1.2
 ```
 
 For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate the container without it. More in [Docker Deployment](Docker-Deployment).
@@ -308,7 +308,7 @@ For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate
 ```yaml
 services:
   sendora:
-    image: ghcr.io/mhenderik/sendora:0.9.1
+    image: ghcr.io/mhenderik/sendora:0.1.2
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"

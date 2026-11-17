@@ -327,7 +327,7 @@ The administrator-only endpoints are mixed with user endpoints under `/api/`. No
 
 ```nginx
 # Administrator-only API, reachable only from the office network (192.0.2.0/24)
-location ~ ^/api/(settings|users(?!/me)|auth-providers|backups|ip-bans|logs|stats|shares/all|themes|backgrounds|ui-languages|email-templates|email-languages)(/|$) {
+location ~ ^/api/(settings|users(?!/me)|auth-providers|backups|ip-bans|logs|stats|themes|backgrounds|ui-languages|email-templates|email-languages)(/|$) {
     allow 192.0.2.0/24;
     deny  all;
     proxy_pass http://127.0.0.1:8080;
@@ -896,7 +896,7 @@ Plan your deployment around these; they are documented trade-offs, not hidden bu
 
 - **No independent review.** Sendora has not been audited or penetration tested.
 - **Single instance.** SQLite plus local files, exactly one process per data directory. No high availability, multiple replicas or object storage.
-- **Uploaded files are not encrypted** by Sendora. SQLCipher protects the database and new database backups only, not share files, upload staging, branding, temporary download snapshots, old plaintext backups or all volume metadata. Use volume and backup encryption. Sendora is not zero-knowledge: the running server holds the key and sees the plaintext.
+- **Share files are encrypted at rest** (since 0.1.2, new uploads only; see [Encryption](Encryption)). Not covered: files uploaded before 0.1.2, upload staging (`.part` files until an upload is completed), temporary download snapshots, branding images, old plaintext backups and some volume metadata. Keep using volume and backup encryption. Sendora is not zero-knowledge: the running server holds the key and sees the plaintext.
 - **Key loss is final**, and there is no in-place key rotation.
 - **Account lockout can be triggered by anyone** who knows a username (15 minutes, password sign-in only).
 - **Invite tokens are stored in plain text** in the (encrypted) database.

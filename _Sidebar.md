@@ -16,6 +16,7 @@
 - [Email and notifications](Email-and-Notifications)
 - [Translations](Translations)
 - [Upgrades and backups](Upgrades-and-Backups)
+- [Encryption](Encryption)
 - [Security notes](Security-Notes)
 - [Troubleshooting](Troubleshooting)
 - [FAQ](FAQ)
