@@ -255,15 +255,6 @@ Database migrations run automatically at startup and only add tables or columns.
 2. Make a verified backup: Admin → Backups (download it), or offline with `sendora-db backup` (see above). For a full recovery point, back up the whole data directory.
 3. Make sure you have the database key.
 
-### Upgrading from 0.9.x to 0.1.2
-
-Version numbering was restarted: `0.1.2` is the release after `0.9.1`, even though the number is lower. Change your pinned tag to `0.1.2` by hand; tools that compare versions will think it is older. What changes for you:
-
-- **Share files are encrypted.** Files uploaded from now on are stored encrypted ([Encryption](Encryption)); older files stay readable and unencrypted. A new column (`files.enc`) is added automatically.
-- **No way back.** Encrypted files cannot be read by 0.9.x. After the first upload with 0.1.2, rolling back needs the pre-upgrade backup, and uploads made since then would be lost.
-- **The file key follows the database key.** Keep `SENDORA_DB_KEY_FILE` unchanged. If you restore or move an instance, use the same key: the files are readable only with the key they were uploaded under.
-- **Administrators lose access to other users' shares.** The "All shares" page is gone, and admins cannot open, edit, delete or read the download history of shares they did not create.
-
 ### Docker
 
 1. Pull the new image, pinned to a version rather than `latest`: `docker pull ghcr.io/mhenderik/sendora:<version>`.

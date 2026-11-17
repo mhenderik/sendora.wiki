@@ -99,7 +99,6 @@ Things to know:
 ## Versioning
 
 - [Semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`, tags `vX.Y.Z`.
-- **Numbering was restarted at 0.1.2** (2026-11-17). The first releases were tagged `v0.9.0` and `v0.9.1`; those tags were renamed to `old/v0.9.0` and `old/v0.9.1`, and the images `ghcr.io/mhenderik/sendora:0.9.0` / `:0.9.1` stay in the registry. Anyone who pinned a `0.9.x` image has to move to a `0.1.x` tag by hand, because `0.1.2` is a lower number than `0.9.1`. The data is compatible, apart from the file encryption described in [Upgrades and backups](Upgrades-and-Backups#upgrading-from-09x-to-012).
 - **0.1.2**: encryption of shared files at rest, administrators can no longer see other users' shares, and a new floating interface with a folder tree for uploads.
 - While on 0.x: new features or behaviour changes → minor (`0.2.0`); fixes only → patch (`0.1.3`). Changes that require operator action (new required variable, offline migration) must be called out in the changelog.
 - Database migrations are additive only (`CONTRIBUTING.md`), so upgrades within the same major version must not need manual database work. See [Data-Model-and-Migrations](Data-Model-and-Migrations).

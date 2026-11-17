@@ -1,6 +1,6 @@
 # Encryption
 
-Sendora encrypts data at rest in two layers (shared files since version 0.1.2). Both use one external key that you provide; nothing is stored in the application itself.
+Sendora encrypts data at rest in two layers . Both use one external key that you provide; nothing is stored in the application itself.
 
 ## The key
 
@@ -116,3 +116,4 @@ Files uploaded before this version stay readable and are not changed. Only new u
 - The file key follows the database key; there is no separate file-key setting.
 - Administrators cannot open other users' shares from the interface, but anyone with access to the host and the key can read the data.
 - Branding images (logo, favicon, backgrounds) are not encrypted.
+- Encrypted files cannot be read by a version without file encryption. After the first encrypted upload, going back to such a version means restoring a backup.
