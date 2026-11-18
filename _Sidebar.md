@@ -1,5 +1,8 @@
 **[Home](Home)**
 
+**What's new**
+- [Release notes](Release-Notes)
+
 **Install**
 - [Docker](Installation-Docker)
 - [Docker Compose](Installation-Docker-Compose)

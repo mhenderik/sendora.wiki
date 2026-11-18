@@ -4,6 +4,8 @@
 
 > Sendora is **vibe coded**: written with an AI coding assistant for a maintainer who is not a software developer, with automated tests and code reviews but **no independent security audit or penetration test**. Read [Security notes](Security-Notes) before exposing it to the internet.
 
+**What's new:** see the [Release notes](Release-Notes) for the main features of each version (latest: 0.1.5).
+
 ## Install
 
 | Way | Page |
