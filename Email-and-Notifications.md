@@ -13,7 +13,7 @@ How Sendora sends email: SMTP setup, public registration, mail limits, the welco
 
 ## Overview: which emails Sendora sends
 
-There are eight editable mail events plus a fixed test email:
+There are seventeen editable mail events plus a fixed test email (nine of them were added in 0.1.5 for account security):
 
 | Event key | Screen name | Sent to | When |
 |---|---|---|---|
@@ -21,10 +21,19 @@ There are eight editable mail events plus a fixed test email:
 | `share_downloaded` | Download starts | Share owner | A download of the owner's share starts (at most one mail per share per minute) |
 | `share_expiring` | Expiry warning | Share owner | `expiry_warning_days` before expiry, once per share |
 | `password_reset` | Password reset | The account | "Forgot password" (link valid 1 hour) |
-| `verify_email` | Verification | The account | Public registration or email change (six-digit code, valid 30 minutes) |
+| `verify_email` | Verification | The account | Public registration or email change (eight-digit code since 0.1.5, valid 30 minutes) |
 | `reverse_invite` | Upload invitation | Invited guest | An upload invitation is sent by email |
 | `reverse_completed` | Completed invited upload | Inviter | A guest finished an invited upload |
 | `welcome` | Welcome email | New user | An administrator creates a user and ticks *Send welcome email* |
+| `admin_password_reset` | Password reset link requested by an administrator | The account (verified address) | An administrator chooses *Send password reset link* / *Force reset*; one-time link the administrator never sees |
+| `account_email_changed_notice` | Email address changed by an administrator (sent to the old address) | The **previous** address | An administrator changed the account's email address |
+| `mfa_reset_requested` | Two-step verification reset: confirmation link | The account (verified address) | An administrator requests an MFA reset; 24-hour, single-use confirmation link |
+| `mfa_reset_done` | Two-step verification reset: completed | The account | The user confirmed the MFA reset |
+| `password_changed` | Password changed (to the user) | The account (verified address) | The password was changed, also through a reset link |
+| `mfa_factor_changed` | Two-step verification method added or removed (to the user) | The account (verified address) | A second factor was added or removed |
+| `recovery_codes_regenerated` | Recovery codes regenerated (to the user) | The account (verified address) | New recovery codes were generated |
+| `new_signin` | Sign-in from a new browser or network (to the user) | The account (verified address) | Sign-in from a browser family and network not seen in the last 30 days (`notify_new_signin`, on by default) |
+| `password_expiry_warning` | Password expires soon (to the user, 7 days before) | The account (verified address) | 7 days before a local password expires (`account_password_max_age_days`), once |
 | — | Test email | The signed-in administrator | *Send test email to me* in Admin → Settings (not editable; sent in the administrator's own language) |
 
 All mail is plain text (UTF-8, quoted-printable). Each message carries a `Message-ID` on the sender's domain and `Auto-Submitted: auto-generated`, which helps with spam filters.
@@ -158,7 +167,7 @@ It **never** contains the password the administrator typed. That password keeps 
 - Links are built only from the configured public URL (`APP_URL` / `application_url`) or a loopback host, never from the request's `Host` header. On a public deployment, set `APP_URL` first.
 - The mail is sent in the new user's email language and counts against the creating administrator's hourly limit.
 - The text is the editable template event **Welcome**, with variables `ApplicationName`, `RecipientName`, `Username`, `LoginURL`, `SetPasswordURL`, `ExpiresDays`.
-- Links and message contents are never logged; the activity log only records `welcome=sent|skipped|failed`.
+- Links and message contents are never logged; the audit log only records `welcome=sent|skipped|failed`. Resending the welcome email needs a verified address.
 
 ## Email templates and languages
 
@@ -168,7 +177,7 @@ Email texts are managed under **Admin → Email templates**. This is one shared,
 
 **English (`en`, default), Dutch (`nl`), German (`de`), French (`fr`) and Spanish (`es`).**
 
-- All eight events ship with a translated subject and body in all five languages.
+- All seventeen events ship with a translated subject and body in all five languages.
 - An automated test checks that no event or language is missing and that translations use the same variables as the English text.
 - Upgrades only **add** missing templates; templates an administrator has changed are never overwritten.
 
@@ -190,7 +199,8 @@ Templates are plain text with simple `{{.Variable}}` placeholders. Allowed varia
 | `Code` | `verify_email` |
 | `FileNames`, `FileName` | `share_downloaded` (comma-separated file paths) |
 | `DownloadCount`, `StartedAt` | `share_downloaded` |
-| `Username`, `LoginURL`, `SetPasswordURL`, `ExpiresDays` | `welcome` |
+| `Username`, `LoginURL`, `SetPasswordURL`, `ExpiresDays` | `welcome`; `Username`, `ExpiresDays`, `Expires` and `URL` also in `password_expiry_warning` |
+| `Time`, `Browser` | the security notifications (for example `new_signin`) |
 
 A variable that is not filled in for an event renders as empty text.
 
@@ -209,7 +219,7 @@ A variable that is not filled in for an event renders as empty text.
 3. Select a **source language**. Its subject and body appear read-only beside the editable translation. **Copy source to translation** asks for confirmation and only changes the current event. Then translate the text yourself.
 4. **Keep placeholders exactly**, including spelling and braces, such as `{{.Code}}`, `{{.URL}}` and `{{.ShareName}}`. Translate the surrounding text, never the variable names. Keep verification codes and reset links in their events so recipients can complete their actions.
 5. Click **Save**, **Save and preview**, or **Save and send test to my email**. Preview and test save the current translation first; the test goes only to the signed-in administrator.
-6. Repeat for all eight events.
+6. Repeat for all events.
 
 **Good to know:**
 
@@ -230,7 +240,7 @@ You can move a whole language as one JSON file, for example to send it to a tran
 ### Export
 
 1. Select an existing language and click **Download translation JSON**.
-2. The file `sendora-email-<code>.json` contains all eight **saved** subject/body pairs. Unsaved changes in the editor are not exported.
+2. The file `sendora-email-<code>.json` contains all **saved** subject/body pairs. Unsaved changes in the editor are not exported.
 3. Review the content before sharing it, then edit it in a UTF-8 text editor. No external translation service is contacted.
 
 ### File format
@@ -261,7 +271,7 @@ This example is shortened to one event. A real import **must contain every event
 ### Import
 
 1. Click **Upload translation JSON** and choose the file (at most **768 KiB** in the interface; API requests are capped at 1 MiB).
-2. Sendora validates the file **without changing anything** and shows the language and all texts in it (seven, or eight with the welcome email). It also says whether the language is new or will be replaced.
+2. Sendora validates the file **without changing anything** and shows the language and all texts in it (the events added later, such as the welcome email and the 0.1.5 security mails, are optional in a file; missing ones keep their current text). It also says whether the language is new or will be replaced.
 3. Click **Confirm import** and confirm. The import is atomic: it creates the new language, or replaces all templates in the file for the existing language.
 
 Rules:

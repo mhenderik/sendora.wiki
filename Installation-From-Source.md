@@ -118,7 +118,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
   sendora-sqlcipher sh -c 'go build -trimpath -o sendora . && go build -trimpath -o sendora-db ./cmd/sendora-db'
 ```
 
-Build the frontend first (next section). The resulting binaries link against `libsqlcipher.so.0` in `/usr/local/lib`, so they run in that container or on a Debian Bookworm-compatible system with the same library installed (option B). The [Docker image](Docker-Deployment#the-image) is the ready-made result of this route.
+Build the frontend first (next section). The resulting binaries link against `libsqlcipher.so.0` in `/usr/local/lib`, so they run in that container or on a Debian 13 (trixie)-compatible system with the same library installed (option B). The [Docker image](Docker-Deployment#the-image) is the ready-made result of this route.
 
 ---
 
@@ -147,7 +147,7 @@ go build -trimpath -o sendora-db ./cmd/sendora-db
 ```
 
 - The binaries `sendora` and `sendora-db` in the repository root are git-ignored, as are `web/dist/` and `web/node_modules/`.
-- To embed a version number (shown in the footer to signed-in users and to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.1.4"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
+- To embed a version number (shown in the footer to signed-in users and to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.1.5"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
 - Frontend changes require a new frontend build **and** recompiling the executable, because the files are embedded.
 - The Go executable is dynamically linked against SQLCipher; it is not a static binary.
 
@@ -197,7 +197,7 @@ Rules:
 - `SENDORA_DB_INITIALIZE=true` only permits creating a **new** encrypted database. Without it a missing database stops start-up (`database missing; explicit initialization required`). It never converts, overwrites or imports an existing database.
 - For an existing encrypted installation, reuse its key and keep initialization `false`.
 - An existing plaintext database is refused (`plaintext database requires offline SQLCipher migration`); see [Migrating a plaintext database](#migrating-a-plaintext-database-to-sqlcipher).
-- Instead of the generated setup code you may set `SENDORA_SETUP_CODE` (at least 12 characters; shorter values are ignored).
+- Instead of the generated setup code you may set `SENDORA_SETUP_CODE` (at least 16 characters, not one repeated character or a sequential run; otherwise it is ignored and a generated code is used, with a log line).
 - Every `go run` example below also requires the exported key path and the SQLCipher/CGO setup. None of them bypasses the key or initialization checks.
 
 ---
@@ -268,7 +268,7 @@ More on the development workflow: [Development Setup](Development-Setup) and [Fr
 ### Usage
 
 ```text
-sendora-db keygen|migrate|backup|snapshot-plaintext|verify|mfa-reset [flags]
+sendora-db keygen|migrate|backup|snapshot-plaintext|verify|verify-files|audit-verify|mfa-reset [flags]
 ```
 
 | Flag | Meaning | Default |
@@ -278,6 +278,11 @@ sendora-db keygen|migrate|backup|snapshot-plaintext|verify|mfa-reset [flags]
 | `-key-file` | the external 32-byte key file | value of `SENDORA_DB_KEY_FILE` |
 | `-plaintext` | for `verify` only: the source is a legacy unencrypted database | `false` |
 | `-user` | for `mfa-reset`: the username | none |
+| `-data-dir` | for `verify-files`: the data directory that holds `shares/` | directory of `-source` |
+| `-json` | for `verify-files` (JSON Lines) and `audit-verify` (one JSON object) | `false` |
+| `-names` | for `verify-files`: also print share and file names (sensitive) | `false` |
+| `-all` | for `verify-files`: list every row, not only problems | `false` |
+| `-progress` | for `verify-files`: progress on stderr | only when stderr is a terminal |
 
 Flags come after the command. Positional arguments are rejected (`unexpected arguments`). On error the tool prints the message to standard error and exits with status 1.
 
@@ -292,6 +297,8 @@ The key file is checked exactly as by the server: a regular file without group-w
 | `verify` | `-source`, key (or `-plaintext`) | Runs cipher integrity (encrypted only), SQLite integrity and foreign-key checks, then prints row counts as JSON. | e.g. `{"files":12,"shares":4,"upload_sessions":0,"users":3}` |
 | `snapshot-plaintext` | `-source`, `-destination` | Makes a verified standalone copy of a **legacy plaintext** database (integrity check, content digest before and after). No key needed. Used as rollback point before migration. | `Verified standalone plaintext rollback snapshot created; protect it as sensitive data.` |
 | `migrate` | `-source`, `-destination`, key | Exports a **plaintext** database into a new **encrypted** database with the key, verifying schema and content equivalence, integrity and encryption. The source is unchanged. | `Encrypted export verified. Source unchanged; no replacement or restart performed.` |
+| `verify-files` | `-source`, key | Checks every stored share file against its database row: header, size, file ID, every chunk tag and the SHA-256; lists files on disk without a row. Reads only. Statuses: `ok`, `plain-legacy`, `bad-header`, `size-mismatch`, `id-mismatch`, `tag-fail@chunkN`, `sha-mismatch`, `missing`. Exit status 1 on any problem or orphan. | only problems and a summary line (row IDs and path hashes, no names unless `-names`) |
+| `audit-verify` | `-source`, key | Verifies the whole tamper-evident audit chain offline. Exit status 1 on a break. | `Audit chain verified: N records, last seq N, checkpoint seq N.` or `Audit chain BROKEN at seq N (reason).` |
 | `mfa-reset` | `-source`, `-user`, key | For the named (non-guest) user, case-insensitive: removes all TOTP authenticators, recovery codes and passkeys/security keys, signs out all sessions (refresh tokens), and clears login failures and lockout. Writes to the database. | `All multi-factor factors and sessions of the user were removed. Stop the application before running this offline step.` |
 
 Other error messages: `source is required`, `destination is required`, `user is required`, `key-file is required; use a path outside the data volume and source tree`, `unknown command`, plus the key file errors listed under [Troubleshooting](#troubleshooting).
@@ -319,7 +326,16 @@ sendora-db mfa-reset -source /srv/sendora/data/sendora.db \
   -key-file /run/secrets/sendora/database.key -user admin
 ```
 
-Administrators can reset other users' MFA in the web interface (Users → reset MFA); the tool is for when that is impossible.
+Administrators can request an MFA reset for other users in the web interface (Users → reset MFA; the user confirms through an emailed link); the tool is for when that is impossible, for example without a verified address.
+
+Check stored files and the audit log of a stopped instance:
+
+```sh
+sendora-db verify-files -source /srv/sendora/data/sendora.db \
+  -key-file /run/secrets/sendora/database.key
+sendora-db audit-verify -source /srv/sendora/data/sendora.db \
+  -key-file /run/secrets/sendora/database.key
+```
 
 ---
 
@@ -384,7 +400,7 @@ node --test web/src/*.test.mjs
 
 ### What the tests cover
 
-**Go tests**: authentication and permissions, resumable uploads, share lifecycle, editing and download limits, share password policy, preview headers and Range handling, open upload links (including concurrency), activity-log retention and exports, external-only login protections, invitations, settings, branding and themes, database backups, imports and migrations, email flows, localisation and queue behaviour, security regressions, simulated Entra/OIDC checks, MFA, upload tampering, ZIP digests and bounded snapshot behaviour.
+**Go tests**: authentication and permissions, resumable uploads, share lifecycle, editing and download limits, share password policy, preview headers and Range handling, open upload links (including concurrency), the tamper-evident audit log (chain, tampering, retention, exports, forwarding), the route access matrix, step-up, sessions, password screening and rotation, GDPR export and erasure, external-only login protections, invitations, settings, branding and themes, database backups, imports and migrations, email flows, localisation and queue behaviour, security regressions, simulated Entra/OIDC checks, MFA, upload tampering, file format v2 and its test vectors, ZIP digests and bounded snapshot behaviour.
 
 **JavaScript tests** (`web/src/*.test.mjs`): SHA-256 vectors and cancellation, verified-download behaviour with browser API mocks, exact GB conversion and display (quota), the share password policy helper, the built-in QR encoder (structure, Reed–Solomon checks and capacity), plus database import, i18n and UI language, idle logout, MFA, theme bundles and upload selection helpers. The QR encoder was additionally decoded with Apple's Vision framework during development; that check is not part of the automated suite.
 
@@ -411,7 +427,7 @@ These are automated implementation checks, not a penetration test or a complete 
 | `database missing; explicit initialization required` | New data directory (or a different working directory than before). For a new installation start once with `SENDORA_DB_INITIALIZE=true`. |
 | `database cannot be read with supplied key` | Wrong key for this database |
 | `plaintext database requires offline SQLCipher migration` | See [Migrating a plaintext database](#migrating-a-plaintext-database-to-sqlcipher) |
-| `JWT_SECRET must be at least 32 characters` | Unset `JWT_SECRET` (a secret is then generated) or make it longer |
+| `JWT_SECRET must be at least 32 characters` / `JWT_SECRET is too predictable` | Unset `JWT_SECRET` (a secret is then generated) or use a long random value (`openssl rand -hex 32`) |
 | Setup page asks for a code | The `first-run setup code` line in the server output |
 | Sign-in fails with Vite | `APP_URL` does not match `http://localhost:5173` |
 

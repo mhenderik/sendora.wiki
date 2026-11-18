@@ -3,7 +3,7 @@ Two manifests: a bare minimum to try Sendora, and a hardened production example.
 | Manifest | Use |
 |---|---|
 | [`deploy/kubernetes-minimal.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-minimal.yaml) | First try: volume, one pod, service, port-forward |
-| [`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml) | Production starting point: ConfigMap, Secrets, read-only non-root pod, probes, optional Ingress |
+| [`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml) | Production starting point: namespace with Pod Security "restricted", own ServiceAccount without token, ConfigMap, Secrets, read-only non-root pod, probes, default-deny NetworkPolicies, optional Ingress |
 
 Sendora is a **single-instance** application (SQLite): never run more than one replica.
 
@@ -51,7 +51,7 @@ Open http://localhost:8080, enter the setup code, create the administrator, then
 kubectl -n sendora set env deploy/sendora SENDORA_DB_INITIALIZE=false
 ```
 
-The minimal manifest runs a one-time init container as root to give the volume to UID 10001.
+The minimal manifest runs a one-time init container as root to give the volume to UID 10001, so it meets the Pod Security Standard "baseline", not "restricted". Since 0.1.5 it has resource limits, a read-only root filesystem with a `/tmp` emptyDir, and no service account token.
 
 ### Windows (PowerShell)
 
@@ -78,6 +78,8 @@ Follow the [Kubernetes deployment](Kubernetes-Deployment). In short:
 4. Make sure the volume is owned by UID 10001 (or uncomment the `volume-owner` init container on kind, minikube or k3s local-path).
 5. Allow `SENDORA_DB_INITIALIZE="true"` only for the very first start; read the setup code from the pod log.
 6. Enable the Ingress with TLS and tune body size and timeouts for large uploads and long downloads.
+7. Replace the ingress-controller namespace placeholder in the `sendora` NetworkPolicy (`kubernetes.io/metadata.name: ingress-controller-namespace`) with the namespace of your ingress controller or gateway; otherwise the default-deny policy blocks all traffic to Sendora. NetworkPolicies need a CNI that enforces them (Calico, Cilium, ...).
+8. Optionally use `/api/health/ready` as the readiness probe and pin the image by a verified digest ([Hardening guide](Hardening-Guide#44-verify-the-image-signature-provenance-and-sbom)).
 
 Sign-in with Microsoft Entra ID from the ConfigMap:
 

@@ -10,7 +10,7 @@ go vet ./...
 go test -race -count=1 -timeout 40m ./... # the app package takes several minutes
 ```
 
-These are the commands CI runs (see [`.github/workflows/ci.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/ci.yml)) and the ones in [`CONTRIBUTING.md`](https://github.com/mhenderik/sendora/blob/main/CONTRIBUTING.md). Requirements for the Go tests:
+CI additionally runs `npm --prefix web audit --omit=dev --audit-level=high`, `govulncheck ./...` and an image smoke test ([CI and releases](CI-and-Releases)). These are the commands CI runs (see [`.github/workflows/ci.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/ci.yml)) and the ones in [`CONTRIBUTING.md`](https://github.com/mhenderik/sendora/blob/main/CONTRIBUTING.md). Requirements for the Go tests:
 
 - `CGO_ENABLED=1` and SQLCipher **4.20.0** via `pkg-config`: every store, including the test stores, is opened through `openCipherDB`, which refuses other engines. Without a local SQLCipher use the toolchain container shown in [Development-Setup](Development-Setup#prerequisites).
 - `web/dist` must exist (built once), otherwise the root package with `//go:embed all:web/dist` does not compile and `./...` fails.
@@ -23,8 +23,9 @@ There is no `npm test` script; Node's built-in runner is used directly.
 
 | Package | What is tested |
 |---|---|
-| `internal/app` (≈ 50 test files) | HTTP API end to end through `httptest`: auth, MFA/WebAuthn, shares, uploads, quotas, mail, imports, settings, hardening |
-| `internal/store` | schema, migrations, SQLCipher open/verify, import sanitising, mail defaults, UI languages |
+| `internal/app` (≈ 75 test files) | HTTP API end to end through `httptest`: auth, MFA/WebAuthn, shares, uploads, quotas, mail, imports, settings, hardening; audit log, tampering and forwarding (`audit_test.go`, `tamper_audit_test.go`, `audit_ops_test.go`), step-up, sessions, password screening and rotation, GDPR, terms, admin allowlist. `route_access_test.go` lists **every route** of the real router with its intended access policy and calls each as every principal (anonymous, user, guest, auditor, admin); a route without an entry fails the test. |
+| `internal/store` | schema, migrations, SQLCipher open/verify, import sanitising, mail defaults, UI languages, audit chain and purge, password policy migration, `verify_files` |
+| `internal/filecrypt` | file format v1/v2, test vectors (`testdata/vectors.json`, also checked by `docs/tools/verify_vectors.py`), fuzz and property tests of the reader |
 | `internal/webauthnlite` | CBOR/COSE parsing, WebAuthn verification |
 | `cmd/sendora-db` | offline tool commands |
 | root (`main_test.go`) | `env()` defaults, e.g. the safe default bind host `127.0.0.1` |
@@ -77,7 +78,7 @@ Test data uses `example.com` / `x.io` style addresses; keep it that way (no real
 
 ### Setup code
 
-On a store without users, `New()` generates `s.setupCode` (or uses `SENDORA_SETUP_CODE` if it has at least 12 characters). Tests read it directly from `e.s.setupCode`; a test of the setup flow can call `POST /api/setup` with a wrong code and expect `403`.
+On a store without users, `New()` generates `s.setupCode` (or uses `SENDORA_SETUP_CODE` if it has at least 16 characters and is not a repeated or sequential pattern). Tests read it directly from `e.s.setupCode`; a test of the setup flow can call `POST /api/setup` with a wrong code and expect `403`.
 
 ## Writing a new API test
 
@@ -115,7 +116,8 @@ Checklist for a new endpoint:
 - anonymous → 401, normal user on an admin endpoint → 403, other user's object → the handler's "not found/forbidden" answer;
 - invalid input → 400 with the exact message (and add that message to `server-messages.json`, see [Internationalisation](Internationalisation#in-a-go-error-message));
 - the database state after the call, not only the response;
-- events in the activity log if the feature logs them, without secrets.
+- the audit record the feature writes (action, category, outcome), without secrets, link IDs or share names;
+- a row for the new route in `routeTable` (`route_access_test.go`), otherwise `TestRouteAccessTableIsComplete` fails.
 
 Direct `e.s.St.DB` queries in tests are fine, but read them **between** requests: the handler and the test share the single connection.
 
@@ -133,6 +135,9 @@ Plain `node:test` + `node:assert/strict`, no browser, no Vue. They import only f
 | `ui-language.test.mjs` | lookup order, import parsing and limits |
 | `qr.test.mjs` | QR structure, Reed–Solomon, capacity |
 | `mfa.test.mjs`, `quota.test.mjs`, `sharepolicy.test.mjs`, `dbimport.test.mjs`, `theme-bundle.test.mjs` | the corresponding helpers |
+| `audit-view.test.mjs`, `access-review.test.mjs` | audit log filters, paging and export parameters; access-review formatting |
+| `stepup.test.mjs`, `mfa-prompt.test.mjs`, `password-expiry.test.mjs` | step-up retry, two-step reminder timing, password expiry banner |
+| `focus-trap.test.mjs`, `nav.test.mjs`, `contrast.test.mjs`, `theme-draft.test.mjs`, `content-disposition.test.mjs`, `folder-tree.test.mjs`, `dynamic-messages.test.mjs` | dialog focus, navigation per role, theme contrast ratios and drafts, download file names, upload folder tree, translated dynamic messages |
 
 To test new frontend logic, move it into a `.mjs` module without Vue imports (use `tr`/`terr` from `i18n/mark.mjs`, not `i18n/index.js`, which imports Vue and JSON) and add a `<name>.test.mjs`. The glob picks it up automatically, in CI too.
 
@@ -154,7 +159,9 @@ The automated suite has no browser end-to-end tests. [Installation: From source]
 - **SMTP**: test mail and at least one real notification.
 - **Login providers**: a real OIDC/Entra sign-in if the release touches authentication.
 - **MFA**: TOTP and a recovery code; passkeys on real hardware if available (the changelog lists this as a known gap).
-- **Backup and restore**: encrypted backup, `sendora-db verify`, database import on a second instance.
+- **Backup and restore**: encrypted backup, `sendora-db verify`, `sendora-db verify-files`, `sendora-db audit-verify`, database import on a second instance.
+- **Audit log**: sign in as administrator and as auditor, export CSV and JSONL, check the chain status; one forwarding destination if the release touches forwarding.
+- **Image**: `cosign verify` and `gh attestation verify` against the published digest ([CI and releases](CI-and-Releases)).
 - **Language switch**: Dutch complete, a runtime-imported language from `custom-translations/`.
 - **CSP**: open the browser console on every main page of the built app; no CSP violations.
 

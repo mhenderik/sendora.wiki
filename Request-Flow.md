@@ -10,14 +10,27 @@ net/http.Server            ReadHeaderTimeout 10s, IdleTimeout 120s          main
     1. middleware.Recoverer   panic → 500
     2. s.security             headers, origin checks, deadlines, bans, slots, rate limits   security.go
     3. s.maintenanceMode      503 for /api/* while a DB import is applied   db_import.go
+    4. s.auditMiddleware      audit context; api_mutation / access_denied records   audit.go
     route match:
-      public routes           /api/health, /api/bootstrap, /api/auth/*, /api/shares/{id}..., ...
+      public routes           /api/health, /api/health/ready, /api/metrics, /api/bootstrap, /api/auth/*, /api/shares/{id}..., ...
       r.Group + s.auth        signed-in routes
-        r.Group + s.admin     administrator routes
+        r.Group + s.auditor + s.adminNetwork   audit log and access review (auditors and admins)
+        r.Group + s.admin + s.adminNetwork     administrator routes
+          r.With(s.stepUp, s.critical(...))    critical actions: step-up, then an "attempted" audit record
     NotFound → s.spa          embedded frontend, index.html fallback
 ```
 
-All three global middlewares run for **every** request, including static SPA files.
+All four global middlewares run for **every** request, including static SPA files. `net/http.Server` also limits request headers to 64 KiB (`MaxHeaderBytes`).
+
+## `auditMiddleware` and `critical`
+
+[`internal/app/audit.go`](https://github.com/mhenderik/sendora/blob/main/internal/app/audit.go). The middleware puts an `auditReq` in the request context. After the handler it records, unless the handler already wrote its own outcome:
+
+* a refused request (401/403) of a **signed-in, verified** user as `access_denied` (category `security`, outcome `denied`); requests with no, expired, revoked or forged tokens are not recorded, so the log cannot be flooded from the internet;
+* any other mutating request (POST, PUT, PATCH, DELETE) as `api_mutation` with the route pattern and an outcome from the status code;
+* a handler panic as failed (status 500).
+
+`s.critical(action, noun)` wraps critical administrator routes (users and roles, settings, providers, backups, import, MFA reset, password reset, exports): it writes an `outcome=attempted` record **before** the handler runs and answers **503** when that record cannot be stored. Audit and access-review exports are recorded this way before they are served. Records are written synchronously; a failed write is retried once and counted. Details: [Audit log](Audit-Log).
 
 ## `security` middleware
 
@@ -92,17 +105,21 @@ Buckets live in `Server.securityBuckets` (max 4096 keys; `evictBuckets` drops ex
 1. `Authorization: Bearer <token>` required → else 401.
 2. JWT parsed with HS256 only and expiry required.
 3. Token hash must not be in `revoked_access_tokens` (logout).
-4. User loaded by `sub`; `purpose` must be `access`; `credential` claim must equal `credentialVersion(u)`.
-5. Guests (`is_guest=1`): their invitation must still be open and unexpired → else 403 "invite no longer valid"; they may only call `GET /api/users/me` and `/api/uploads...` → else 403 "guest session is upload-only".
-6. `must_change_password`: only `GET`/`PUT /api/users/me` → else 403 "password change required".
-7. `mfa_enroll` claim: only the enrolment routes (`mfaEnrollAllowed` in `mfa.go`: `/api/users/me` GET/PUT and `/api/users/me/mfa...`) → else 403 "mfa enrollment required".
-8. `next.ServeHTTP(w, withUser(r, u))`.
+4. User loaded by `sub`; `purpose` must be `access`; `credential` claim must equal `credentialVersion(u)`. Failures in steps 1–4 answer 401 through `unauthenticated` and write no audit record.
+5. `auditSetActor`; `sessionStillValid`: a disabled account → 401; a token whose session (`sid`) has no refresh token left → 401 "session ended".
+6. Guests (`is_guest=1`): their invitation must still be open and unexpired → else 403 "invite no longer valid"; they may only call `GET /api/users/me` and `/api/uploads...` → else 403 "guest session is upload-only".
+7. Auditors: only `auditorAllowed` routes → else 403 "auditor accounts are read-only".
+8. `expiredPasswordBlocked`: a local password past `account_password_max_age_days` sets `must_change_password`, ends all sessions and answers 401.
+9. `must_change_password`: only `GET`/`PUT /api/users/me` → else 403 "password change required".
+10. `mfa_enroll` claim: only the enrolment routes (`mfaEnrollAllowed` in `mfa.go`: `/api/users/me` GET/PUT and `/api/users/me/mfa...`) → else 403 "mfa enrollment required".
+11. `termsBlocked`: terms acceptance pending → only profile, acceptance, data export and deletion.
+12. `next.ServeHTTP(w, withUser(r, u))`.
 
-The middleware does 2–3 DB queries per request (revocation, user, guest invite) — all through `QueryRow`, so they are released before the handler runs.
+The middleware does 3–4 DB queries per request (revocation, user, session, guest invite) — all through `QueryRow`, so they are released before the handler runs.
 
 ## `admin` middleware
 
-`auth.go` → `admin`: `ctxUser(r)` must be non-nil and `Admin`, else 403 "forbidden". It only works inside the `auth` group.
+`auth.go` → `admin`: `ctxUser(r)` must be non-nil and `Admin`, else 403 "forbidden". It only works inside the `auth` group. `audit.go` → `auditor` accepts auditors **and** administrators (both read the same audit log). Both groups also pass `adminNetwork` (`admin_allowlist.go`): with a non-empty `admin_ip_allowlist`, other client addresses get 403 and an `access_denied` record. `stepup.go` → `stepUp` answers 401 `{code:"stepup_required", methods}` unless the session signed in or confirmed within `admin_stepup_minutes` ([Authentication internals](Authentication-Internals#step-up-re-authentication)).
 
 ## Reading the current user
 

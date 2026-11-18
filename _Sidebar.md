@@ -12,6 +12,8 @@
 - [Configuration](Configuration)
 - [Hardening guide](Hardening-Guide)
 - [Accounts and authentication](Accounts-and-Authentication)
+- [Audit log](Audit-Log)
+- [Compliance and privacy](Compliance-and-Privacy)
 - [Sharing and transfers](Sharing-and-Transfers)
 - [Email and notifications](Email-and-Notifications)
 - [Translations](Translations)

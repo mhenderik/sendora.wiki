@@ -4,7 +4,7 @@ The complete reference for configuring Sendora: server environment variables, ev
 - [Server environment variables](#server-environment-variables)
 - [Settings from the environment or a ConfigMap](#settings-from-the-environment-or-a-configmap)
 - [Settings reference](#settings-reference)
-  - [General](#general) · [Sharing](#sharing) · [Accounts and registration](#accounts-and-registration) · [Two-step verification](#two-step-verification) · [Security and address blocking](#security-and-address-blocking) · [Sessions and sign-in](#sessions-and-sign-in) · [Mail (SMTP)](#smtp) · [Appearance](#appearance) · [Logging](#logging) · [Backups and cleanup](#backups-and-cleanup) · [Legacy settings](#legacy-settings)
+  - [General](#general) · [Sharing](#sharing) · [Accounts and registration](#accounts-and-registration) · [Two-step verification](#two-step-verification) · [Security and address blocking](#security-and-address-blocking) · [Sessions and sign-in](#sessions-and-sign-in) · [Administrator protection](#administrator-protection) · [Mail (SMTP)](#smtp) · [Appearance](#appearance) · [Privacy and terms](#privacy-and-terms) · [Audit log](#audit-log) · [Backups and cleanup](#backups-and-cleanup) · [Legacy settings](#legacy-settings)
 - [Secrets from files (`_FILE`)](#secrets-from-files-_file)
 - [Login providers (`SENDORA_PROVIDER_<ID>_<FIELD>`)](#login-providers)
 - [Examples: Docker, Compose, Kubernetes](#examples)
@@ -33,13 +33,18 @@ These are read once at startup. None of them is stored in the database.
 | `SENDORA_DB_KEY_FILE` | **required**, no default | Path to a regular file containing **exactly 32 raw bytes**, the database encryption key. See [Database key file](#database-key-file). Also used as the default `--key-file` of the `sendora-db` tool. |
 | `SENDORA_DB_INITIALIZE` | `false` | Only the exact value `true` allows creating a **new** encrypted database when none exists. Set it for the private first start only, then set it back to `false`. An existing plaintext database is never migrated automatically, and an existing, empty or unreadable database is never overwritten. |
 | `APP_URL` | unset | Canonical public origin, for example `https://files.example.com` (no path). Used for links in emails, OAuth/OIDC callbacks, origin checks and secure-cookie decisions. Takes precedence over the `application_url` admin setting. A trailing `/` is removed. When it is a loopback address, `localhost`, `127.0.0.1` and `[::1]` on the same port are accepted as the same origin. |
-| `JWT_SECRET` | generated and stored in the database | (`JWT_SECRET_FILE`: read it from a mounted file.) Optional override for the session-signing secret. Must be **at least 32 characters**, otherwise Sendora refuses to start. Keep it stable and high-entropy; changing it signs everyone out. |
-| `SENDORA_SETUP_CODE` | generated | Optional fixed one-time code for the first-run setup page, for automated deployments. Trimmed and converted to upper case. Must be at least 12 characters; a shorter value is ignored and a random code is generated instead. Only used while no account exists. Without it, a new code is printed in the log at every start until setup is done. |
+| `JWT_SECRET` | generated and stored in the database | (`JWT_SECRET_FILE`: read it from a mounted file.) Optional override for the session-signing secret. Must be **at least 32 characters with at least 8 distinct ones**, otherwise Sendora refuses to start. Keep it stable and high-entropy; changing it signs everyone out. Since 0.1.5 access, second-step and share-unlock tokens are signed with separate keys derived from it (HKDF-SHA256). A value in the plain variable is logged as a warning (never the value); prefer `JWT_SECRET_FILE`. |
+| `SENDORA_SETUP_CODE` | generated | Optional fixed one-time code for the first-run setup page, for automated deployments. Trimmed and converted to upper case. Must be **at least 16 characters** and not one repeated character or a sequential run; otherwise it is ignored, a random code is generated and a log line says so. Only used while no account exists. Without it, a new code is printed in the log at every start until setup is done. Failed setup attempts count towards the address ban and are limited to 10 per minute across all addresses. |
 | `SENDORA_TRUSTED_PROXIES` | unset | IPs/CIDRs (separated by commas, spaces or newlines) of reverse proxies whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are trusted, for example `10.0.0.0/8,127.0.0.1`. See [Reverse proxies](#reverse-proxies). An invalid entry stops the server. |
 | `SENDORA_FORCE_LOCAL_LOGIN` | unset | Exact value `true` re-enables local username/password sign-in even when `local_login_enabled` is `false`, without changing the database. Recovery switch for a broken external provider; a warning is logged at startup. Remove it afterwards. |
 | `SENDORA_DISABLE_IP_BANS` | unset | Exact value `true` switches address blocking off regardless of `ip_ban_enabled`. Recovery switch if an administrator blocked their own address; remove it afterwards. |
+| `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST` | unset | Exact value `true` switches off the [administrator network restriction](#administrator-protection) (`admin_ip_allowlist`) and allows saving a list that does not contain your own address. Recovery switch after locking yourself out; remove it afterwards. |
+| `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE` | unset | File with the bearer token for the audit-log webhook (optional). See [Audit log](Audit-Log#forwarding-off-the-host). |
+| `SENDORA_METRICS_TOKEN_FILE` | unset | File with the bearer token for `GET /api/metrics` (Prometheus). Without it the endpoint answers 404. |
 | `SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES` | `17179869184` (16 GiB) | Maximum size in bytes of each temporary verified-download snapshot (one ZIP may need slightly more disk than the source files). Must be a positive integer; invalid or non-positive values silently fall back to the default. |
 | `TZ` | depends on the environment (Compose and the Kubernetes example set `UTC`) | Container time zone. |
+
+**Secret files.** Since 0.1.5 every secret file (`JWT_SECRET_FILE`, the SMTP password file, provider client-secret files, the webhook and metrics token files) must be owned by root or the Sendora user and have **no group-write and no world access** (for example mode `0400` or `0440`), the same rule as the database key file. Otherwise Sendora refuses to start. At startup Sendora also warns about a non-loopback `HOST` without an `https` application URL, risky self-registration, and (once) `X-Forwarded-For` headers without `SENDORA_TRUSTED_PROXIES`.
 
 > **Remote deployments:** set `APP_URL` to your canonical `https://` origin **before** sending email or configuring OAuth. Sendora never builds token-bearing links (password reset, welcome, share and invitation emails) or OAuth callbacks from the request `Host` or forwarded headers. Without a configured URL these only work on a loopback address (`localhost`, `127.0.0.1`), and plain `http://` is accepted only for loopback hosts.
 
@@ -119,23 +124,27 @@ The share password policy applies to passwords set on new shares; existing share
 |---|---|---|---|---|
 | `allow_self_registration` | `SENDORA_ALLOW_SELF_REGISTRATION` | `false` | Bool | Allow public sign-up. The "Create account" option only appears when this is on, local sign-in is enabled **and** SMTP is configured. Public sign-up always requires email verification. See [Email and Notifications](Email-and-Notifications#public-registration). |
 | `registration_email_domains` | `SENDORA_REGISTRATION_EMAIL_DOMAINS` | empty (any domain) | up to 50 domains separated by commas, spaces or newlines; plain lowercase hostnames with at least two labels (`example.com`), no `@`, wildcard, scheme or path; use punycode for international names | Only addresses in these **exact** domains may self-register (subdomains are not included). Stored one per line, lower case, duplicates removed. Does not affect accounts created by administrators or external providers. |
-| `account_password_min_length` | `SENDORA_ACCOUNT_PASSWORD_MIN_LENGTH` | `8` | 1–72 | Minimum length of local account passwords. |
+| `account_password_min_length` | `SENDORA_ACCOUNT_PASSWORD_MIN_LENGTH` | `8` | 8–72 | Minimum length of local account passwords. A stored value below 8 is raised to 8 at upgrade. |
+| `account_password_max_age_days` | `SENDORA_ACCOUNT_PASSWORD_MAX_AGE_DAYS` | `365` on a **new** installation, `0` on an installation upgraded with existing accounts | 0–365 (days); `0` = never | Local passwords older than this must be changed. See [Password maximum age](Accounts-and-Authentication#password-maximum-age-and-history). |
+| `account_password_history` | `SENDORA_ACCOUNT_PASSWORD_HISTORY` | `5` | 0–24; `0` = no check | A new password must differ from the current one and from this many earlier ones. |
+| `password_breach_check_online` | `SENDORA_PASSWORD_BREACH_CHECK_ONLINE` | `false` | Bool | Also check new account passwords against the Have I Been Pwned range API (only the first 5 hex characters of the SHA-1 hash leave the server). |
 | `account_password_require_upper` | `SENDORA_ACCOUNT_PASSWORD_REQUIRE_UPPER` | `false` | Bool | Account passwords need an uppercase letter. |
 | `account_password_require_lower` | `SENDORA_ACCOUNT_PASSWORD_REQUIRE_LOWER` | `false` | Bool | Account passwords need a lowercase letter. |
 | `account_password_require_digit` | `SENDORA_ACCOUNT_PASSWORD_REQUIRE_DIGIT` | `false` | Bool | Account passwords need a digit. |
 | `account_password_require_symbol` | `SENDORA_ACCOUNT_PASSWORD_REQUIRE_SYMBOL` | `false` | Bool | Account passwords need a symbol. |
 
-The account password policy applies whenever a local password is set or changed (setup, registration, reset, profile, administrators). Existing passwords keep working until they are next changed. Passwords are limited to 72 bytes (bcrypt). More in [Accounts and Authentication](Accounts-and-Authentication).
+The account password policy applies whenever a local password is set or changed (setup, registration, reset, profile, administrators). Existing passwords keep working until they are next changed (or expire). New account passwords are also screened against an embedded list of common passwords, the username, email and application name, and simple repetitions or sequences. In the screen these settings are under **Admin → Security → Account password policy**. Passwords are limited to 72 bytes (bcrypt). More in [Accounts and Authentication](Accounts-and-Authentication).
 
 ### Two-step verification
 
 | Key | Variable | Default | Allowed values | Meaning |
 |---|---|---|---|---|
-| `mfa_policy` | `SENDORA_MFA_POLICY` | `off` | `off`, `optional`, `admins`, `all` | `off`: no two-step prompts at all. `optional`: users may enable it. `admins`: required for administrators. `all`: required for everyone. Individual users can be set to *required* or *exempt* under Admin → Users. A corrupt stored value is treated as `all`. |
+| `mfa_policy` | `SENDORA_MFA_POLICY` | `optional` (new installations; upgraded installations keep their stored value) | `off`, `optional`, `admins`, `privileged`, `all` | `off`: no two-step verification at all (no enrolment, no reminder). `optional`: everyone may set it up, nobody is forced. `admins`: required for administrators. `privileged`: required for administrators and auditors. `all`: required for everyone. Individual users can be set to *required* or *exempt* under Admin → Users. A corrupt stored value is treated as `all`. |
+| `mfa_reminder_days` | `SENDORA_MFA_REMINDER_DAYS` | `1` | 0–365 (days); `0` = at every sign-in | A dismissed "Two-step verification is not set up yet" reminder returns after this many days. Not shown with `off`, to provider accounts or to guests. |
 | `mfa_totp_enabled` | `SENDORA_MFA_TOTP_ENABLED` | `true` | Bool | Allow authenticator apps (TOTP). |
 | `mfa_webauthn_enabled` | `SENDORA_MFA_WEBAUTHN_ENABLED` | `true` | Bool | Allow passkeys and security keys. Only effective with an `https` public URL (`APP_URL`/`application_url`) or on localhost. |
 
-Two-step verification applies to local accounts; external providers use their own MFA. In the screen, `admins`/`all` can only be chosen after you set up a factor for your own account.
+Two-step verification applies to local accounts; external providers use their own MFA. In the screen (**Admin → Security**), `admins`/`privileged`/`all` can only be chosen after you set up a factor for your own account.
 
 ### Security and address blocking
 
@@ -151,7 +160,19 @@ How blocking works (fixed values): 10 failures within 10 minutes block the addre
 | Key | Variable | Default | Allowed values | Meaning |
 |---|---|---|---|---|
 | `idle_logout_minutes` | `SENDORA_IDLE_LOGOUT_MINUTES` | `60` | 0–10080 (minutes, one week); `0` = never | Sign users out after this much inactivity, with a warning one minute before. Running uploads and downloads count as activity. A corrupt stored value falls back to 60. |
+| `provider_session_max_hours` | `SENDORA_PROVIDER_SESSION_MAX_HOURS` | `24` | 1–720 (hours) | A session started through a sign-in provider (and every session of an account without a local password) must sign in at the provider again after this many hours, so an account disabled at the identity provider loses access here too. |
+| `notify_new_signin` | `SENDORA_NOTIFY_NEW_SIGNIN` | `true` | Bool | Email users when they sign in from a browser family and network not seen for the account in the last 30 days (only keyed hashes are stored). |
 | `local_login_enabled` | `SENDORA_LOCAL_LOGIN_ENABLED` | `true` | Bool | Allow sign-in with a local username and password. Turn off to allow external providers only. In the screen this is only possible when you are linked to an enabled provider yourself. Recovery: `SENDORA_FORCE_LOCAL_LOGIN=true`. With local login off, public registration and welcome emails are unavailable. |
+
+### Administrator protection
+
+| Key | Variable | Default | Allowed values | Meaning |
+|---|---|---|---|---|
+| `admin_stepup_minutes` | `SENDORA_ADMIN_STEPUP_MINUTES` | `5` | 1–60 (minutes) | Critical administrator actions (deleting or erasing users, role changes, sign-in providers, security settings, backup download/delete/restore, MFA reset requests) need a sign-in or confirmation (second factor, otherwise password) not older than this. |
+| `admin_idle_logout_minutes` | `SENDORA_ADMIN_IDLE_LOGOUT_MINUTES` | `15` | 0–10080 (minutes); `0` = same as `idle_logout_minutes` | Administrator sessions end after this much inactivity (the stricter of this and `idle_logout_minutes`). |
+| `admin_ip_allowlist` | `SENDORA_ADMIN_IP_ALLOWLIST` | empty (no restriction) | IP addresses and CIDR ranges, one per line, at most 4096 characters | Limits the administration and audit pages to these client addresses. Refusals get `403` and an `access_denied` audit record. A list without your own current address cannot be saved. Recovery: `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST=true`. |
+
+More in [Accounts and Authentication](Accounts-and-Authentication#administrator-safeguards).
 
 ### SMTP
 
@@ -175,12 +196,27 @@ Mail (SMTP) settings. See [Email and Notifications](Email-and-Notifications#smtp
 
 Logo, favicon, uploaded backgrounds and themes are managed in the admin interface only.
 
-### Logging
+### Privacy and terms
 
 | Key | Variable | Default | Allowed values | Meaning |
 |---|---|---|---|---|
-| `logging_enabled` | `SENDORA_LOGGING_ENABLED` | `false` | Bool | Keep an activity log, visible to administrators only. Entries never contain IP addresses, passwords, tokens, typed usernames or setting values. **Turning it off deletes all existing entries.** |
-| `log_retention_hours` | `SENDORA_LOG_RETENTION_HOURS` | `24` | 1–24 | Entries older than this are deleted automatically (hard cap 24 hours, at most 50,000 entries). |
+| `privacy_url` | `SENDORA_PRIVACY_URL` | empty | empty or an `https://` address (max. 500 characters) | Privacy statement, linked in the footer, on the sign-in page and on public share pages. |
+| `terms_url` | `SENDORA_TERMS_URL` | empty | empty or an `https://` address | Terms of use, linked in the same places. |
+| `terms_version` | `SENDORA_TERMS_VERSION` | empty | at most 40 characters | Version label of the terms. Changing it asks everyone to accept again. |
+| `terms_acceptance_required` | `SENDORA_TERMS_ACCEPTANCE_REQUIRED` | `false` | Bool | Every signed-in account must accept the current terms version once (needs `terms_url` and `terms_version`). See [Compliance and privacy](Compliance-and-Privacy#privacy-and-terms). |
+
+### Audit log
+
+The audit log is always on (since 0.1.5). These settings are under **Admin → Security → Logging**; details in [Audit log](Audit-Log).
+
+| Key | Variable | Default | Allowed values | Meaning |
+|---|---|---|---|---|
+| `audit_retention_days` | `SENDORA_AUDIT_RETENTION_DAYS` | `90` | 90–365 (days) | Records older than this are purged. A stored value below 90 is raised to 90 at upgrade. |
+| `audit_log_ip` | `SENDORA_AUDIT_LOG_IP` | `false` | Bool | Store the client address in audit records; also decides whether the recipient address of a download is stored. |
+| `audit_forward_stdout` | `SENDORA_AUDIT_FORWARD_STDOUT` | `false` | Bool | Write every record as a JSON line to standard output. |
+| `audit_forward_syslog` | `SENDORA_AUDIT_FORWARD_SYSLOG` | empty (off) | `host:port` | Send records as RFC 5424 syslog over TCP. |
+| `audit_forward_syslog_tls` | `SENDORA_AUDIT_FORWARD_SYSLOG_TLS` | `true` | Bool | Use TLS for syslog (certificate verified). |
+| `audit_forward_webhook_url` | `SENDORA_AUDIT_FORWARD_WEBHOOK_URL` | empty (off) | `https://` URL (`http://` only for `localhost`) | POST records as JSON batches. Bearer token from `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`; never put credentials in the URL. |
 
 ### Backups and cleanup
 
@@ -200,6 +236,7 @@ These keys still exist, are validated and can be set, but **have no effect** in 
 
 | Key | Variable | Default | Allowed values | Notes |
 |---|---|---|---|---|
+| `logging_enabled`, `log_retention_hours` | `SENDORA_LOGGING_ENABLED`, `SENDORA_LOG_RETENTION_HOURS` | | | Settings of the old 24-hour activity log. **Ignored since 0.1.5**; the audit log is always on. Remove them from your configuration. |
 | `require_email_verification` | `SENDORA_REQUIRE_EMAIL_VERIFICATION` | `true` | Bool | Public sign-up **always** requires email verification, whatever this says. |
 | `ui_default_background` | `SENDORA_UI_DEFAULT_BACKGROUND` | `true` | Bool | Replaced by `ui_builtin_background`. An old `false` was converted to `ui_builtin_background=none` once during upgrade. |
 | `ui_background` | `SENDORA_UI_BACKGROUND` | empty | at most 200 characters, no `/` or `\` | Not used. |
@@ -221,7 +258,7 @@ SENDORA_PROVIDER_ENTRA_CLIENT_SECRET_FILE=/run/secrets/sendora-config/entra-clie
 - A plain variable (without `_FILE`) also works, but exposes the secret in the process environment. Prefer files mounted from a Kubernetes Secret or Docker/Compose secret.
 - For the SMTP password, the names are checked in this order: `SENDORA_SMTP_PASS_FILE`, `SENDORA_SMTP_PASS`, `SENDORA_SMTP_PASSWORD_FILE`, `SENDORA_SMTP_PASSWORD`. The first one found is used.
 
-This mechanism is for admin settings and providers. Server variables such as `JWT_SECRET` have no `_FILE` form; the database key is always a file (`SENDORA_DB_KEY_FILE`).
+This mechanism is for admin settings and providers. Of the server variables only `JWT_SECRET` has a file form (`JWT_SECRET_FILE`); the database key is always a file (`SENDORA_DB_KEY_FILE`), and the webhook and metrics tokens are only read from files. Every secret file must meet the [permission rule](#server-environment-variables) (owner root or the Sendora user, no group-write, no world access), or Sendora refuses to start.
 
 ## Login providers
 
@@ -296,7 +333,7 @@ docker run -d --name sendora --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -e SENDORA_SMTP_PASSWORD_FILE=/run/secrets/smtp-password \
   -e "SENDORA_SMTP_FROM=Sendora <sendora@example.com>" \
   -e SENDORA_IDLE_LOGOUT_MINUTES=30 \
-  ghcr.io/mhenderik/sendora:0.1.4
+  ghcr.io/mhenderik/sendora:0.1.5
 ```
 
 For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate the container without it. More in [Docker Deployment](Docker-Deployment).
@@ -308,7 +345,7 @@ For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate
 ```yaml
 services:
   sendora:
-    image: ghcr.io/mhenderik/sendora:0.1.4
+    image: ghcr.io/mhenderik/sendora:0.1.5
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
@@ -442,4 +479,4 @@ After changing the ConfigMap, restart the pod (`kubectl -n sendora rollout resta
 - Uploaded logo, favicon and background images; themes.
 - Email template texts and email languages: edit them under Admin → Email templates or import JSON ([Email and Notifications](Email-and-Notifications#email-templates-and-languages)).
 - Interface translations: Admin → Languages ([Translations](Translations)).
-- Per-user settings such as personal quotas and two-step exemptions (Admin → Users).
+- Per-user settings such as personal quotas, two-step exemptions and password-rotation exemptions (Admin → Users).

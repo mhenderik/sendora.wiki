@@ -108,7 +108,7 @@ So a partial file is fine: missing or empty texts fall back.
 | Remove button | **Reset to default**: removes all overrides. | **Delete**: removes the language. Its users switch back to English. |
 | Counts toward the 32-language limit | No | Yes |
 
-Imports and deletions are recorded in the activity log (language code and number of texts only). Texts are always shown as plain text, never as HTML.
+Imports and deletions are recorded in the [audit log](Audit-Log) (language code and number of texts only). Texts are always shown as plain text, never as HTML.
 
 ## Translating the emails
 

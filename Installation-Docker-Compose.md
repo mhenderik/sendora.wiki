@@ -8,6 +8,8 @@ Ready-made Compose files in [`deploy/compose/`](https://github.com/mhenderik/sen
 | `.env.example` | Image version, port, domain, data and key location |
 | `sendora.env.example` | Optional application settings (`SENDORA_<SETTING>`), read-only in the admin screen |
 
+Both Compose files run with a read-only root filesystem, all capabilities dropped, `no-new-privileges` and resource limits (Sendora 1 GB memory, 2 CPUs; Caddy 512 MB, 1 CPU, only `NET_BIND_SERVICE`). Caddy is pinned by digest.
+
 ## Steps
 
 ```sh
@@ -45,6 +47,6 @@ The override sets `APP_URL=https://<domain>` and `SENDORA_TRUSTED_PROXIES` to Ca
 
 ## Updating
 
-Change `SENDORA_VERSION` in `.env`, then `docker compose pull && docker compose up -d`. See [Upgrades and backups](Upgrades-and-Backups).
+Change `SENDORA_VERSION` in `.env`, then `docker compose pull && docker compose up -d`. Upgrading to 0.1.5 signs everyone out once. See [Upgrades and backups](Upgrades-and-Backups).
 
 Full instructions: [deploy/compose/README.md](https://github.com/mhenderik/sendora/blob/main/deploy/compose/README.md).

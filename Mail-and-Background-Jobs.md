@@ -22,10 +22,10 @@ Concurrency: every send path takes one of 8 `mailSlots` (`deliverTemplate`, `pro
 
 | Path | Used for | Behaviour on overload/failure |
 |---|---|---|
-| `queueMail(to, subject, key, data)` (`mailguard.go`) | verification code, share created, share expiring, upload invitation | 4 workers, 256-slot channel; full → message **dropped** with a log line. |
+| `queueMail(to, subject, key, data)` (`mailguard.go`) | verification code, share created, share expiring, upload invitation, security notifications (`notify_security.go`), email-changed notice to the old address, MFA reset done, password expiry reminder | 4 workers, 256-slot channel; full → message **dropped** with a log line. |
 | `go s.deliverTemplate(...)` | password reset (`forgotPassword`) | failure deletes the reset token. |
 | `go s.notifyInviteCompleted(...)` → `sendTemplate` | guest upload finished | logged. |
-| `deliverTemplate` synchronously | welcome mail (`welcome.go` → `sendWelcome`) | failure deletes the welcome token; admin sees the outcome. |
+| `deliverTemplate` synchronously | welcome mail (`welcome.go` → `sendWelcome`), administrator reset link (`admin_password_reset`), MFA reset confirmation link (`mfa_reset_requested`) (`account_security.go`) | failure deletes the token; admin sees the outcome (never the link). |
 | `download_mail_outbox` + `RunDownloadMail` | share downloaded | persistent, retried. |
 | `sendMail` directly | admin test mail (`testEmail`), template preview with `send:true` (`previewTemplate`) | error returned to the admin. |
 
@@ -33,7 +33,7 @@ The `subject` argument of `queueMail`/`sendTemplate` is not used for the message
 
 ## Templates
 
-Events: `store.MailEvents` in [`internal/store/mail_defaults.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/mail_defaults.go): `share_created`, `share_downloaded`, `share_expiring`, `password_reset`, `verify_email`, `reverse_invite`, `reverse_completed`, `welcome`.
+Events: `store.MailEvents` in [`internal/store/mail_defaults.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/mail_defaults.go): `share_created`, `share_downloaded`, `share_expiring`, `password_reset`, `verify_email`, `reverse_invite`, `reverse_completed`, `welcome`, and since 0.1.5 `admin_password_reset`, `account_email_changed_notice`, `mfa_reset_requested`, `mfa_reset_done` (`mail_security_defaults.go`), `password_changed`, `mfa_factor_changed`, `recovery_codes_regenerated`, `new_signin` (`mail_account_defaults.go`) and `password_expiry_warning` (`mail_password_defaults.go`). Events after `welcome` are in `OptionalMailEvents`: a translation file without them still imports.
 
 Storage (settings group `email_templates`, seeded by `migrateMailLocalization`):
 
@@ -49,7 +49,7 @@ Applied on save (`putTemplates`, bundle import) **and** before every render:
 
 * Body ≤ 64 KiB, subject ≤ 500 bytes and one line; valid UTF-8, no NUL.
 * Parsed with `text/template`; the top-level nodes may only be text or an action that is exactly one field of depth one: `{{.Var}}`. No `if`, `range`, `with`, pipes, functions, variables or `define`.
-* `Var` must be in `mailVars`: `ApplicationName, RecipientName, SenderName, URL, Message, Expires, ShareName, Code, DownloadCount, FileName, FileNames, StartedAt, Username, LoginURL, SetPasswordURL, ExpiresDays`.
+* `Var` must be in `mailVars`: `ApplicationName, RecipientName, SenderName, URL, Message, Expires, ShareName, Code, DownloadCount, FileName, FileNames, StartedAt, Username, LoginURL, SetPasswordURL, ExpiresDays, Time, Browser`.
 * A trial render with all variables set to `"example"` must succeed.
 
 Rendering (`executeMailTemplate`): `missingkey=error`, output capped at 128 KiB (`limitedMailWriter`). `text/template` does no HTML escaping — mails are plain text.
@@ -106,23 +106,24 @@ Note: when the outbox is full, downloads of shares whose owner has an email addr
 
 ## The maintenance job
 
-`jobs.go` → `RunJobs` starts the outbox worker, runs `maintain()` once, then every 10 minutes. After each tick, if `backups_enabled` and more than 24 h since the last successful backup in this process: `makeBackup()` then `pruneBackups()` (keep `backup_keep` newest `sendora-encrypted-*`). The first automatic backup therefore runs about 10 minutes after start.
+`jobs.go` → `RunJobs` starts the outbox worker, writes `system_start` (`auditStartup`), starts one full audit chain verification in the background, runs `maintain()` once, then every 10 minutes. After each tick, if `backups_enabled` and more than 24 h since the last successful backup in this process: `autoBackup` → `makeBackup()` then `pruneBackups()` (keep `backup_keep` newest `sendora-encrypted-*`), audited as `backup_created_auto` / `backup_failed_auto` and `backup_pruned`. The first automatic backup therefore runs about 10 minutes after start. `GracefulStop` cancels the loop, waits for it (bounded) and writes `system_stop`.
 
 `maintain()` in order:
 
 | # | Task | Rule |
 |---|---|---|
 | 1 | Import leftovers | `cleanImportFiles`: discard an expired prepared import, remove stray `backups/.import-*`. |
-| 2 | Expire shares | `status='expired'` for active shares past `expires_at` or at their download limit. |
+| 2 | Expire shares | `status='expired'` for active shares past `expires_at` or at their download limit (`shares_expired`). |
 | 3 | Expiry warnings | If `expiry_warning_days > 0` and a trusted base URL exists: one `share_expiring` mail per active share expiring within that many days (`expiry_warned=1`). |
-| 4 | Delete old share files | If `auto_clean_files`: non-active shares whose `COALESCE(expires_at, created_at)` is older than `clean_files_days` → `removeShareIf` (re-checked under the write lock). |
+| 3a | Password expiry reminders | `warnExpiringPasswords` (`password_rotation.go`): when `account_password_max_age_days > 0`, SMTP and a trusted base URL exist, one `password_expiry_warning` mail per local, non-exempt, enabled account with a verified address whose password expires within 7 days (`password_expiry_warned_at`, cleared at every password change); audited as `password_expiry_warning_sent`. |
+| 4 | Delete old share files | If `auto_clean_files`: non-active shares whose `COALESCE(expires_at, created_at)` is older than `clean_files_days` → `removeShareIf` (re-checked under the write lock); one `share_files_purged` record per run. |
 | 5 | Stale uploads | Sessions older than 24 h → `removeUploadSession` under the upload stripe, after re-checking the session still exists. |
-| 6 | Expired rows | `revoked_access_tokens`, `verification_attempts`, `refresh_tokens`, `refresh_spent`, `password_resets`, `email_verifications`. |
-| 7 | Download history | `downloads` older than 90 days. |
-| 8 | Unverified registrations | Delete users with `pending_registration=1`, unverified, older than 48 h, with a password, no provider link, no shares, no upload sessions. |
-| 9 | Open-link guests | Guests of expired, unused child invites (no upload session), then those child invites. |
+| 6 | Expired rows | `revoked_access_tokens`, `verification_attempts`, `refresh_tokens`, `refresh_spent`, `password_resets`, `email_verifications`; `mfa_reset_requests` that expired or were used. |
+| 7 | Download history | `downloads` older than 90 days; `BlankDownloadIPs` empties stored recipient addresses while `audit_log_ip` is off. |
+| 8 | Unverified registrations | Delete users with `pending_registration=1`, unverified, older than 48 h, with a password, no provider link, no shares, no upload sessions (`account_removed_auto`). |
+| 9 | Open-link guests | Guests of expired, unused child invites (no upload session), then those child invites (`account_removed_auto`). |
 | 10 | IP bans | `pruneIPBans`: bans that ended and had no strike for 24 h. |
-| 11 | Event log | `purgeEventLog`: everything when logging is off; else older than `log_retention_hours` (max 24) and beyond 50 000 rows. |
+| 11 | Audit retention | `purgeAudit` → `store.AuditPurge`: records older than `audit_retention_days` (90–365) are removed and the last removed seq/hash stored in `audit_checkpoint` in the same transaction (`audit_purged`). A purge is refused when the records to be removed do not verify; `audit_purge_failed` is recorded once when purging starts to fail. |
 
 Each step reads its candidates into a slice and closes the rows before acting (single connection). Errors are logged or ignored; the job never stops the server.
 
@@ -130,5 +131,6 @@ Time comparison: `created_at` columns hold SQLite's `CURRENT_TIMESTAMP` (UTC tex
 
 ## Other background goroutines
 
-* Event log writer (`eventlog.go` → `eventWriter`): inserts queued events; drops on overflow, never stores IP addresses.
+* Audit forwarding sinks (`audit_forward.go`): one goroutine per configured destination with a 10,000-record queue, exponential backoff (1 s to 5 min), chain-head heartbeat every 5 minutes. The audit log itself is written synchronously by the request ([Audit log](Audit-Log)).
+* Background full verification of the audit chain at start (`RunJobs`).
 * No other timers: rate-limit buckets, MFA token IDs and WebAuthn challenges are cleaned lazily when touched.

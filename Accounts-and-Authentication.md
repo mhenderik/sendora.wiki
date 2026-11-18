@@ -7,8 +7,14 @@ This page is for users and administrators. For the code behind it see [Authentic
 - [Account types](#account-types)
 - [Registration](#registration)
 - [Usernames](#usernames)
+- [Roles: administrator and auditor](#roles-administrator-and-auditor)
 - [Account password policy](#account-password-policy)
+- [Password screening](#password-screening)
+- [Password maximum age and history](#password-maximum-age-and-history)
 - [Password lockout](#password-lockout)
+- [Security notifications](#security-notifications)
+- [Disabling an account](#disabling-an-account)
+- [Administrator safeguards](#administrator-safeguards)
 - [Storage quotas](#storage-quotas)
 - [Sessions](#sessions)
 - [Automatic sign-out after inactivity](#automatic-sign-out-after-inactivity)
@@ -47,8 +53,8 @@ Enter the code on `/setup` together with the administrator's username, name, ema
 
 - **Only while no account exists.** After the administrator is created, no code is printed and `/setup` refuses every request.
 - **A generated code changes on every restart** (12 random characters, shown as `XXXX-XXXX-XXXX`). After a restart or a pod rollout, read the **last** matching log line. If the log has rotated away, restart Sendora (for Kubernetes: `kubectl -n sendora rollout restart deploy/sendora`) to get a fresh code.
-- **Choose your own code** with the environment variable `SENDORA_SETUP_CODE` (at least 12 characters, trimmed and upper-cased). A shorter value is ignored without a warning and a generated code is used instead. A fixed code is **also printed to the log**; it only saves you from reading a changing one. Remove the variable after setup (see the [Hardening guide](Hardening-Guide)).
-- **A wrong code** gives `403 invalid setup code: use the code printed in the server log`.
+- **Choose your own code** with the environment variable `SENDORA_SETUP_CODE` (at least 16 characters, trimmed and upper-cased, not one repeated character or a sequential run). Otherwise it is ignored, a generated code is used instead and a log line says so. A fixed code is **also printed to the log**; it only saves you from reading a changing one. Remove the variable after setup (see the [Hardening guide](Hardening-Guide)).
+- **A wrong code** gives `403 invalid setup code: use the code printed in the server log`. Failed attempts count towards the address ban and are limited to 10 per minute across all addresses.
 - **Brand-new data folder:** the database must be created first, so the very first start also needs `SENDORA_DB_INITIALIZE=true`. Set it back to `false` after setup.
 
 ### Keep it private
@@ -64,6 +70,23 @@ Until the administrator exists, **anyone who can read the log and open the setup
 | **Guest** | Created automatically when someone accepts an upload invitation (see [Sharing-and-Transfers](Sharing-and-Transfers#reverse-shares-and-open-upload-links)) | A single-use, limited session for one upload; never a normal sign-in |
 
 Accounts created at first external sign-in are always ordinary users, never administrators.
+
+## Roles: administrator and auditor
+
+| Role | Can do |
+| --- | --- |
+| **User** | Upload, share and manage their own shares |
+| **Administrator** | Manage users, settings, providers, backups and branding; read the audit log. **Cannot** see other users' shares |
+| **Auditor** (since 0.1.5) | Read-only: the [audit log](Audit-Log) (with export and chain status) and the [access review](Compliance-and-Privacy#access-review). Manages nothing |
+
+The two roles are mutually exclusive and are assigned under Admin → Users (a step-up confirmation is needed, see [Administrator safeguards](#administrator-safeguards)). Auditors can set up their own second factor, so they are not locked out when two-step verification is required.
+
+Administrators cannot take over another account silently (that would give them access to its shares):
+
+- An administrator cannot set another user's password. **Send password reset link** (or *Force reset*) mails the user a one-time link; the administrator never sees it. It needs a verified address.
+- Changing another user's email address makes it unverified again, signs the user out and notifies the previous address.
+- Resetting a user's two-step verification is a two-step flow (see [Recovery](#recovery)).
+- Every one of these actions is in the audit log.
 
 ## Registration
 
@@ -86,6 +109,8 @@ Privacy behaviour:
 - A **taken email address** gets exactly the same answer as a successful registration. No account is created and no mail is sent. This stops casual probing of which addresses have accounts. A determined person can still find out by registering and then trying to sign in (see [Security-Notes](Security-Notes#remaining-registration-leak)). If that matters to you, keep registration off or restrict it to your own domains.
 - Failed sign-ins take the same time whether or not the account exists.
 
+Verification codes have 8 digits and are compared in constant time. Entering the emailed code signs in only a **new** self-registration; any other account (for example after an address change) gets a plain confirmation and signs in with its password.
+
 Clean-up: accounts created through public registration that never confirmed their address are deleted after **48 hours**. An existing account that changes its address is never removed.
 
 Email delivery (verification codes, password reset, welcome mails) needs working SMTP; see [Email-and-Notifications](Email-and-Notifications).
@@ -105,15 +130,18 @@ Accounts created at first external sign-in get a username derived from the provi
 
 ## Account password policy
 
-Admin → Settings → **Account password policy** applies to **local account passwords**. It is separate from the [share password policy](Sharing-and-Transfers#share-passwords).
+Admin → Security → **Account password policy** applies to **local account passwords**. It is separate from the [share password policy](Sharing-and-Transfers#share-passwords).
 
 | Setting | Key | Default |
 | --- | --- | --- |
-| Minimum length (1–72) | `account_password_min_length` | 8 |
+| Minimum length (8–72) | `account_password_min_length` | 8 |
 | Require an upper-case letter | `account_password_require_upper` | off |
 | Require a lower-case letter | `account_password_require_lower` | off |
 | Require a digit | `account_password_require_digit` | off |
 | Require a symbol | `account_password_require_symbol` | off |
+| Maximum password age in days (0–365, 0 = never) | `account_password_max_age_days` | 365 on new installations, 0 on upgraded installations with accounts |
+| Password history (0–24, 0 = no check) | `account_password_history` | 5 |
+| Check against Have I Been Pwned | `password_breach_check_online` | off |
 
 The server enforces the policy everywhere a local password is set:
 
@@ -126,22 +154,77 @@ The server enforces the policy everywhere a local password is set:
 Further rules:
 
 - Passwords are always limited to **72 bytes** (a bcrypt limit) and must be valid UTF-8.
-- Existing accounts are **not** forced to change their password. Their current password keeps working until it is next changed; signing in never checks the policy.
+- Existing passwords are **not** checked against a stricter policy; signing in never checks the composition rules. (A password can still [expire](#password-maximum-age-and-history).) A stored minimum below 8 was raised to 8 by the 0.1.5 upgrade.
+- New password hashes use bcrypt cost 12; older hashes are upgraded after a successful sign-in.
 - The forms show the requirements live while typing.
 - If the stored policy is corrupt, the server refuses password changes rather than accepting anything.
 
 Password reset (*Forgot password*) sends a link that is valid for one hour. It only works for a verified email address.
 
+## Password screening
+
+Every new account password (setup, registration, profile, reset, administrator-created users) is refused when it:
+
+- is on the embedded list of **common passwords**,
+- contains the **username**, the part of the **email address** before the `@`, or the **application name**,
+- is a **trivial** pattern: a simple repetition or sequence (`aaaaaaaa`, `12345678`, `abcdefgh`).
+
+Share passwords keep their own rules.
+
+**Optional online check.** With `password_breach_check_online=true` (Admin → Security, off by default) new passwords are also checked against the [Have I Been Pwned](https://haveibeenpwned.com/Passwords) range API using k-anonymity: only the first **5 hex characters** of the password's SHA-1 hash leave the server, with a 3-second timeout. When the service cannot be reached the password is accepted and a warning is logged.
+
+## Password maximum age and history
+
+**Maximum age.** `account_password_max_age_days` (Admin → Security → Account password policy, 0 to 365, 0 = never) makes a local password expire that many days after it was set.
+
+- **New installations start at 365.** An installation that already had accounts when it was upgraded to 0.1.5 starts at **0**, so nobody is forced to change at the upgrade. When you switch it on later, existing passwords count as set at the upgrade.
+- Users see a **banner from 14 days** before expiry, and get **one reminder email 7 days before** (template `password_expiry_warning`; needs a verified address, SMTP and a public URL). The profile shows when the password was last changed and when it expires.
+- **An expired password must be changed before anything else.** At the next sign-in the user goes straight to the forced-change form. A session that is already running is ended at its next request (within one access-token lifetime, 15 minutes); the user signs in again with the old password and then chooses a new one.
+- It applies to **local accounts only**: not to guests, not to accounts that sign in only through a provider, and not to users an administrator marks **Exempt from password rotation** under Admin → Users (audited as `password_rotation_exempt_changed`).
+- Audited as `password_expired` and `password_expiry_warning_sent`. The [access review](Compliance-and-Privacy#access-review) shows `password_age_days`, `password_rotation_exempt` and `password_expires_at`.
+- `0` is less secure. Modern guidance (NIST SP 800-63B) prefers screening and two-step verification over frequent rotation, so choose a long period rather than a short one.
+
+**History.** `account_password_history` (0 to 24, default 5, 0 = no check) refuses a new password equal to the current one or one of the last N. Earlier passwords are kept only as bcrypt hashes (the newest N per account) and are deleted when the account is erased. Each remembered password costs one bcrypt comparison (about 250 ms) when a password is changed.
+
 ## Password lockout
 
 - **Five** consecutive failed password attempts lock that account's password sign-in for **15 minutes**.
-- Wrong two-step codes, recovery codes and passkey attempts count towards the same lock. Only a fully successful sign-in (including the second step) resets the counter.
+- Wrong two-step codes, recovery codes and passkey attempts count towards the same lock, and so does a wrong current password on a profile change or a two-step setup action (also refused while the account is locked). Only a fully successful sign-in (including the second step) resets the counter.
 - An administrator can unlock the account early in Admin → Users (**Unlock local login**). The user list shows *Local login locked until ...* for a locked account.
 - Sign-in through an external provider and sessions that are already signed in are **not** affected by the lock.
 
 This is a deliberate trade-off: anyone who knows a username can lock that account's password sign-in for 15 minutes. It is separate from, and complements, the per-address blocking of repeated failures described in [Security-Notes](Security-Notes#blocking-repeated-failed-sign-ins).
 
 Test password reset and your account-management procedures before you open the instance to the public.
+
+## Security notifications
+
+Users with a verified email address get an email when:
+
+- their password is changed (also through a reset link),
+- a second factor is added or removed,
+- recovery codes are regenerated,
+- they sign in from a **new browser and network** (setting `notify_new_signin`, on by default): a browser family and network (/16 for IPv4, /48 for IPv6) not seen for the account in the last 30 days. Only keyed hashes of that combination are stored, never addresses.
+
+A failing mail server never blocks the action. Templates: [Email and notifications](Email-and-Notifications).
+
+## Disabling an account
+
+Admin → Users → **Disable** blocks an account instead of deleting it:
+
+- it cannot sign in (password, second factor or provider); its sessions end and access tokens are refused at once;
+- its share links answer like expired shares; pending uploads and invitations are cancelled;
+- nothing is deleted. **Enable** restores it. Audited as `user_disabled` / `user_enabled`.
+
+To remove an account and its data for good, delete or erase it (see [Compliance and privacy](Compliance-and-Privacy#personal-data-gdpr)).
+
+## Administrator safeguards
+
+**Step-up re-authentication.** Critical administrator actions need a sign-in or confirmation not older than `admin_stepup_minutes` (default **5**, 1 to 60): deleting or erasing users, changing administrator/auditor roles, creating, changing or deleting sign-in providers, changing security settings, downloading, deleting and restoring backups, and MFA reset requests. The browser asks for the second factor (authenticator code or passkey) or, without one, the password. Administrators who sign in only through a provider and have no second factor sign in at the provider again. Applying a database import also needs the administrator's local password.
+
+**Shorter idle time.** Administrator sessions end after `admin_idle_logout_minutes` (default **15**; 0 = same as everyone) of inactivity.
+
+**Network restriction.** `admin_ip_allowlist` (Admin → Security) limits the administration and audit pages to listed IP addresses and CIDR ranges, one per line. The client address is determined as everywhere else (forwarded headers only from `SENDORA_TRUSTED_PROXIES`). Refusals get `403` and an `access_denied` audit record. A list that does not contain your own current address cannot be saved. If you lock yourself out, restart with `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST=true`, fix the list and remove the variable again.
 
 ## Storage quotas
 
@@ -168,12 +251,15 @@ What the quota does **not** do:
 
 - A session lasts at most **30 days** after signing in. Using Sendora keeps the session alive within that time but never beyond it, so a stolen or forgotten browser cannot stay signed in forever.
 - Access tokens live 15 minutes and are renewed silently with a refresh token.
-- **Each refresh token works once.** If an already used token is presented again more than **60 seconds** later, Sendora assumes it was copied: it signs out **all** sessions of that account and records `session_reuse_detected` in the activity log. Within those 60 seconds (two tabs refreshing at the same time, a lost response) the old token is only refused.
+- **Each refresh token works once.** If an already used token is presented again more than **60 seconds** later, Sendora assumes it was copied: it signs out **all** sessions of that account and records `session_reuse_detected` in the audit log. Within those 60 seconds (two tabs refreshing at the same time, a lost response) the old token is only refused.
 - Changing your email address, password or two-step settings keeps the original sign-in time, so it never extends the 30-day limit.
 - Accounts that sign in only through an external provider lose their session at the next refresh when that provider is disabled or their link to it is removed.
 - Provider-only accounts cannot get a local password through *Forgot password*. Setting a password or changing the email address in their profile requires a sign-in within the last **10 minutes**; otherwise Sendora asks them to sign in again.
 - Signing out ends the Sendora session only. It does not end the user's session at the external provider (for example the Microsoft single sign-on session).
-- Changing the signing secret (`JWT_SECRET`) or certain security upgrades can require everyone to sign in again. Accounts are never lost by this.
+- **Your sessions.** Profile → *Your sessions* lists your signed-in browsers with a **Sign out** per session and **Sign out all other sessions**. Administrators can sign a user out everywhere under Admin → Users (**Sign out everywhere**) (`user_signed_out`). A signed-out session's access tokens stop working immediately.
+- **Provider sessions are limited.** A session started through a sign-in provider (and every session of an account without a local password) must sign in at the provider again after `provider_session_max_hours` (default 24, 1 to 720), so an account disabled at the identity provider loses access here too.
+- Idle and absolute session ends are recorded (`session_expired_idle`, `session_expired`).
+- Changing the signing secret (`JWT_SECRET`) or certain security upgrades can require everyone to sign in again (the upgrade to 0.1.5 did). Accounts are never lost by this.
 
 ## Automatic sign-out after inactivity
 
@@ -182,6 +268,7 @@ Users are signed out after a period without activity.
 | Setting | Key | Default | Range |
 | --- | --- | --- | --- |
 | Admin → Settings → Automatic sign-out | `idle_logout_minutes` | 60 | Whole minutes 0–10080 (one week); `0` = never |
+| Admin → Security → Administrator idle sign-out | `admin_idle_logout_minutes` | 15 | 0–10080; `0` = same as `idle_logout_minutes`; administrators get the stricter of the two |
 
 How it works:
 
@@ -196,7 +283,7 @@ How it works:
 
 ## Two-step verification (MFA)
 
-Administrators can add a second sign-in step for **local accounts**. Settings live in Admin → Settings → **Multi-factor authentication**; per-user overrides are in Admin → Users. Users manage their own factors in **Profile → Security**.
+Administrators can add a second sign-in step for **local accounts**. Settings live in Admin → **Security** → *Two-step verification*; per-user overrides are in Admin → Users. Users manage their own factors in **Profile → Security**.
 
 ### Methods
 
@@ -214,12 +301,17 @@ Switch the methods on or off with `mfa_totp_enabled` and `mfa_webauthn_enabled` 
 
 | `mfa_policy` | Meaning |
 | --- | --- |
-| `off` (default) | MFA is completely disabled: no second step, no enrolment, per-user settings ignored. Also the **emergency switch** if everybody is locked out. |
-| `optional` | Users may enrol themselves in Profile → Security. |
+| `off` | MFA is completely disabled: no second step, no enrolment, no reminder, per-user settings ignored. Also the **emergency switch** if everybody is locked out. |
+| `optional` (default on new installations) | Nobody is forced, but everyone may enrol in Profile → Security. |
 | `admins` | Required for administrators. |
+| `privileged` | Required for administrators **and** auditors. |
 | `all` | Required for every local account. |
 
-A corrupt stored policy fails closed to `all`.
+A corrupt stored policy fails closed to `all`. Installations upgraded to 0.1.5 keep their stored policy. A required policy applies only to local accounts.
+
+### Reminder
+
+A signed-in account that signs in with a local password and has no second factor yet gets a dialog *"Two-step verification is not set up yet"* with **Set up now** and **Remind me later**. A dismissed reminder returns after `mfa_reminder_days` days (Admin → Security, default 1, 0 = at the next sign-in; remembered in the browser). It is not shown when the policy is `off`, to accounts that use an identity provider, to guests, or while a password change is required.
 
 ### Per-user setting
 
@@ -233,6 +325,7 @@ Each user is `inherit` (default), `required` or `exempt`:
 | `off` | no MFA | no MFA | no MFA |
 | `optional` | optional | required | optional |
 | `admins` | required for admins, optional for others | required | not forced |
+| `privileged` | required for admins and auditors, optional for others | required | not forced |
 | `all` | required | required | not forced |
 
 ### Enrolment
@@ -259,7 +352,7 @@ Every change to your factors signs out your account's other sessions.
 - The user can sign in but only reaches the profile and the enrolment screens until a factor is added.
 - This starts at the next sign-in or token refresh (within 15 minutes), not in the middle of a page.
 - A user for whom MFA is required cannot remove their last factor.
-- An administrator cannot switch the policy to `admins` or `all` before enrolling their own account (or exempting themselves). Recommended order: **off → optional → enrol yourself → admins or all**.
+- An administrator cannot switch the policy to `admins`, `privileged` or `all` before enrolling their own account (or exempting themselves). Recommended order: **optional → enrol yourself → admins, privileged or all**.
 
 ### Passkey requirements and caveats
 
@@ -282,7 +375,7 @@ Every change to your factors signs out your account's other sessions.
 | Situation | What to do |
 | --- | --- |
 | Lost phone or key | Sign in with a recovery code, then set up a new factor. |
-| A user is locked out completely | An administrator opens Admin → Users and chooses **reset MFA**. All of the user's factors and sessions are removed. |
+| A user is locked out completely | An administrator opens Admin → Users and chooses **reset MFA**. Since 0.1.5 this mails a **24-hour, single-use confirmation link** to the user's verified address; the factors and sessions are removed only when the user confirms, and the user is notified afterwards. Without a verified address (or without SMTP) use the offline reset below. |
 | The only administrator is locked out | Use the offline reset below. |
 | Everybody is locked out | Set `mfa_policy` to `off` (for example with `SENDORA_MFA_POLICY=off` in the environment, see [Configuration](Configuration), or directly in the database). |
 
@@ -299,7 +392,7 @@ This removes all factors and sessions of that user. `-key-file` defaults to the 
 
 ### MFA audit events
 
-When the activity log is on, MFA writes `mfa_enrolled`, `mfa_removed`, `mfa_login_ok`, `mfa_failed`, `mfa_reset` and `mfa_policy_changed`. Codes, secrets and credential IDs are never logged.
+MFA writes `mfa_enrolled`, `mfa_removed`, `mfa_login_ok`, `mfa_failed`, `mfa_reset_requested`, `mfa_reset_confirmed` and `mfa_policy_changed` to the [audit log](Audit-Log) (the old `mfa_reset` action is no longer written). Codes, secrets and credential IDs are never logged.
 
 ---
 
@@ -333,7 +426,8 @@ Rules that apply to every provider:
 - Local password sign-in stays available for local accounts. A newly created provider account has no local password at first.
 - Once accounts are linked to a provider, its **type, issuer/tenant and client ID cannot be changed**. Create a new provider instead. Rotating the secret and disabling the provider are supported. Deleting and recreating a provider is not a transparent migration: the new provider has a new ID and existing links do not move.
 - Changing the type, client ID or issuer requires entering the client secret again, so a stored secret is never sent to a different issuer.
-- Revoking a user at the provider does not immediately end a Sendora session that was already issued (see [Sessions](#sessions)).
+- Revoking a user at the provider does not immediately end a Sendora session that was already issued; it ends at the latest after `provider_session_max_hours` (see [Sessions](#sessions)).
+- Discovery and token requests time out after 5 seconds, follow at most 3 redirects and refuse loopback, link-local and cloud-metadata addresses (private ranges stay allowed). They do not use `HTTP_PROXY`/`HTTPS_PROXY`.
 - Registration domains do not apply to external providers.
 - Automated tests use a simulated provider. They do not replace testing your real registration, redirect URI, tenant policies and secret lifecycle.
 
@@ -477,4 +571,4 @@ Admin → Users has a **Source** column that shows where each account can sign i
 | Local + Microsoft Entra ID (etc.) | Both: a local password and a provider link |
 | — | Neither (for example a provider account whose link was removed) |
 
-The user list also shows badges for **Admin**, **MFA** (two-step verification is on), **MFA required** and **MFA exempt** (the badges for MFA appear only when MFA is enabled).
+The user list also shows badges for **Admin**, **Auditor**, **Disabled**, **MFA** (two-step verification is on), **MFA required** and **MFA exempt** (the badges for MFA appear only when MFA is enabled).

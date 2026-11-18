@@ -6,7 +6,7 @@ Sendora encrypts data at rest in two layers: the database and the shared files. 
 |---|---|---|
 | Database (accounts, share metadata, settings, secrets, logs) | SQLCipher 4.20.0, AES-256-CBC with HMAC-SHA512 per page | first release |
 | Database backups | Same SQLCipher format, same key | first release |
-| Shared files | Chunked AES-256-GCM, separate key per file, derived from the database key | 0.1.2 |
+| Shared files | Chunked AES-256-GCM, separate key per file, derived from the database key; format v2 (file bound to its database row) | 0.1.2 (v2: 0.1.5) |
 | Upload staging, temporary download snapshots, branding images, files uploaded before 0.1.2 | Not encrypted | |
 
 Not covered by Sendora: [end-to-end encryption](#what-this-protects-and-what-it-does-not). The server holds the key.
@@ -79,30 +79,35 @@ Because every file has its own random salt, every file has its own key. Compromi
 
 ### The stored file
 
-An encrypted share file on disk looks like this:
+An encrypted share file on disk looks like this (format **version 2**, written since 0.1.5):
 
 | Bytes | Content |
 |---|---|
 | 0-3 | Magic `SNDF` |
-| 4 | Format version (`1`) |
+| 4 | Format version (`2`) |
 | 5-36 | Random salt for this file (32 bytes) |
-| 37 and on | Chunks, one after the other |
+| 37-52 | Random file ID (16 bytes), also stored in the database (`files.enc_id`) |
+| 53 and on | Chunks, one after the other |
 
-Each chunk holds up to **65,536 bytes** of file data followed by a **16-byte** GCM authentication tag. Only the last chunk may be shorter, and an empty file is a single empty chunk. The stored size is therefore always `37 + file size + 16 x number of chunks`, which Sendora checks against the size recorded in the database before it opens a file.
+Files written by 0.1.2 to 0.1.4 use **format version 1**: the same layout without the file ID (header 37 bytes). They stay readable; new files are always version 2.
+
+Each chunk holds up to **65,536 bytes** of file data followed by a **16-byte** GCM authentication tag. Only the last chunk may be shorter, and an empty file is a single empty chunk (which is authenticated like any other since 0.1.5). The stored size is therefore always `53 + file size + 16 x number of chunks` (37 for version 1), which Sendora checks against the size recorded in the database before it opens a file.
+
+The normative specification, with test vectors and an independent Python check, is [`docs/FILE-FORMAT.md`](https://github.com/mhenderik/sendora/blob/main/docs/FILE-FORMAT.md).
 
 Every chunk is sealed with AES-256-GCM:
 
 - **Nonce** (12 bytes): four zero bytes followed by the chunk number as a big-endian 64-bit integer.
-- **Additional authenticated data**: one byte, `1` for the last chunk and `0` for every other chunk.
+- **Additional authenticated data**: one byte, `1` for the last chunk and `0` for every other chunk, followed (version 2) by the 16-byte file ID.
 
-This makes the file tamper-evident as a whole, not only per chunk. Changing any byte fails that chunk's tag. Swapping or reordering chunks fails because the chunk number is part of the nonce. Cutting off the end fails because the new last chunk was sealed as "not last". Appending data fails because the old last chunk was sealed as "last". A file made with another key fails every tag.
+This makes the file tamper-evident as a whole, not only per chunk. Changing any byte fails that chunk's tag. Swapping or reordering chunks fails because the chunk number is part of the nonce. Cutting off the end fails because the new last chunk was sealed as "not last". Appending data fails because the old last chunk was sealed as "last". A file made with another key fails every tag. And because every chunk carries the file ID, a file whose header ID differs from its database row is refused: ciphertext copied or renamed over another file (even one of the same size) is no longer accepted.
 
 ### Writing: what happens at upload
 
 1. While you upload, the data arrives in resumable pieces and is collected as plain `.part` files in the upload folder. This stays plain on purpose: it must support resuming at any offset, and it is short-lived.
 2. When the upload is completed, Sendora makes **one pass** over each `.part` file. It reads 64 KiB at a time (looking one chunk ahead to know which chunk is the last), seals the chunk, and writes it through a 256 KiB buffer into the final file in the share's folder. The final file is created exclusively (it must not exist yet) with mode `0600`.
 3. In the same pass the **SHA-256 of the plain data** is computed. It is compared with the checksum your browser calculated before uploading, and stored in the database for later download checks.
-4. The database row for the file records `enc = 1`, the plain size and the plain SHA-256. The `.part` files are removed once the share has been committed.
+4. The database row for the file records `enc = 1`, the file ID (`enc_id`), the plain size and the plain SHA-256. If the file key is missing, the upload is refused instead of being stored in plain text, and a partly written file is removed. The `.part` files are removed once the share has been committed.
 
 This is why adding a file is not a heavy step: there is no extra read or write compared to before. The work added is AES-GCM, which uses the processor's AES instructions on current CPUs and runs at gigabytes per second, far faster than the disk or the network.
 
@@ -110,7 +115,7 @@ This is why adding a file is not a heavy step: there is no extra read or write c
 
 1. For an encrypted file Sendora opens the file, checks the stored size against the database, reads the header and derives the file key.
 2. A reader presents the file as plain, seekable data. When a part of the file is asked for (a normal download, an HTTP `Range` request, a video scrub, a resumed download), only the chunks that contain those bytes are read and decrypted, one at a time. Seeking to the middle of a 4 GB video costs one 64 KiB chunk, not the whole file.
-3. If a tag does not verify, the read fails and the download is blocked with the existing "file integrity check failed" error. Sendora never serves data that failed authentication.
+3. If a tag does not verify, the read fails and the download is answered with **409 "integrity check failed"** (single, range and ZIP downloads and previews), recorded in the [audit log](Audit-Log) as `file_decrypt_failed` (at most once per file per 10 minutes). Sendora never serves data that failed authentication.
 4. Verified downloads and ZIP downloads decrypt while copying into a temporary snapshot, and compare the plain SHA-256 with the stored value before anything is sent. The snapshot is plain, lives in the data directory only for the duration of the download and is deleted afterwards.
 
 ### What stays visible
@@ -142,7 +147,13 @@ head -c 16 data/sendora.db | xxd
 
 # Full check of the database with the offline tool (see Upgrades and backups):
 sendora-db verify -source data/sendora.db -key-file /path/to/db.key
+
+# Full check of every stored share file (header, size, file ID, every chunk tag, SHA-256)
+# and a list of orphan files; since 0.1.5:
+sendora-db verify-files -source data/sendora.db -key-file /path/to/db.key -data-dir data
 ```
+
+`verify-files` prints only problems by default (`-all` lists every row), `-json` writes JSON Lines (one object per row, then a summary), and it prints no keys, plaintext or names unless `-names` is given. Its exit status is non-zero on any problem. At startup Sendora logs the key fingerprint and format, for example `file encryption active fp=... format=2 sqlcipher=...`.
 
 A share file that opens with a normal signature is either from before 0.1.2 or, if it is new, a bug: please [report it](https://github.com/mhenderik/sendora/security/policy).
 
@@ -152,7 +163,7 @@ The behaviour described here is covered by automated tests that run on every cha
 
 | Test | What it checks |
 |---|---|
-| `internal/filecrypt` | Round trip for sizes around the chunk boundaries (0, 1, 65535, 65536, 65537 bytes and more), seeking, wrong key, modified byte, truncation and a wrong recorded size are all refused, and two encryptions of the same data differ. |
+| `internal/filecrypt` | Test vectors (`testdata/vectors.json`, regenerated independently by `docs/tools/verify_vectors.py`), fuzz and property tests for the reader. Round trip for sizes around the chunk boundaries (0, 1, 65535, 65536, 65537 bytes and more), seeking, wrong key, modified byte, truncation and a wrong recorded size are all refused, and two encryptions of the same data differ. |
 | `internal/app` encryption tests | With the real encrypted store: new uploads are ciphertext on disk (header, size, mode `0600`, no plaintext), the database records `enc`, the plain size and the plain SHA-256; downloads, `Range` requests, ZIP downloads and previews return the exact original bytes; appended files are encrypted; a flipped bit, a truncated or extended file, a removed header or a plain file swapped in is never served; files from before 0.1.2 still download; no upload part or download snapshot is left behind. |
 | `internal/store` | The database parameters in the table above are asserted against the engine; the database has no plain header, shows none of its content, is not opened with a missing or wrong key, and is never initialised or overwritten silently. Backups are encrypted and verified. |
 

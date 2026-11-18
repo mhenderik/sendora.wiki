@@ -114,7 +114,8 @@ This deletes the PVC and, depending on the StorageClass reclaim policy, the volu
 - It runs a **root init container** once per pod start that gives the volume root to UID 10001 (`chown 10001:10001 /data && chmod 700 /data`), with all capabilities dropped except `CHOWN` and `FOWNER`. See [Volume ownership](#volume-ownership-uid-10001) and [Pod Security levels](#pod-security-levels).
 - It sets `SENDORA_DB_INITIALIZE: "true"` and leaves `APP_URL` unset, so a port-forward works on any local address (`localhost` or `127.0.0.1`, any port). Set `APP_URL` to the public `https://` address once you add an Ingress.
 - It sets no `HOST`, `PORT` or `DATA_DIR`; the image defaults (`HOST=0.0.0.0`, `PORT=8080`, `DATA_DIR=/data`) apply.
-- It has only a readiness probe, no resource requests or limits, no read-only root filesystem, no `/tmp` volume and no `fsGroupChangePolicy`.
+- It has only a readiness probe and no `fsGroupChangePolicy`. Since 0.1.5 it does have resource limits (init container 100m CPU / 64Mi, Sendora 1 CPU / 1Gi), a read-only root filesystem with a 1Gi `/tmp` `emptyDir`, and no service account token.
+- It meets Pod Security **baseline** (because of the root init container), not `restricted`, and has no NetworkPolicy.
 - It has no HTTPS, no mail and no sign-in providers.
 
 For a real deployment, continue with the full manifest below.
@@ -125,11 +126,14 @@ For a real deployment, continue with the full manifest below.
 
 | Resource | Name | Details |
 |---|---|---|
-| Namespace | `sendora` | |
+| Namespace | `sendora` | Labels `pod-security.kubernetes.io/enforce`, `audit` and `warn` set to **`restricted`** (since 0.1.5) |
+| ServiceAccount | `sendora` | Own account with `automountServiceAccountToken: false` and no roles; Sendora does not use the Kubernetes API |
 | PersistentVolumeClaim | `sendora-data` | 100Gi, `ReadWriteOnce`, no `storageClassName` (cluster default), mounted at `/data` |
 | ConfigMap | `sendora-config` | Admin settings as `SENDORA_<SETTING>`, loaded with `envFrom` |
 | Deployment | `sendora` | 1 replica, `Recreate` strategy, details below |
 | Service | `sendora` | `ClusterIP`, port 80 to container port `http` (8080) |
+| NetworkPolicy | `default-deny` | Denies all ingress and egress in the namespace (since 0.1.5) |
+| NetworkPolicy | `sendora` | Ingress on 8080 only from the ingress controller's namespace (**placeholder** `kubernetes.io/metadata.name: ingress-controller-namespace`: replace it before applying); egress to cluster DNS, HTTPS 443 (identity providers) and SMTP 587/465, any address except link-local `169.254.0.0/16`. Needs a CNI that enforces NetworkPolicy |
 | Ingress | `sendora` | **Commented out**; HTTPS for `sendora.example.com` with TLS Secret `sendora-tls` |
 
 Secrets are created separately with `kubectl` and are **never stored in the manifest**:
@@ -144,32 +148,46 @@ Secrets are created separately with `kubectl` and are **never stored in the mani
 | Area | Setting |
 |---|---|
 | Replicas and strategy | `replicas: 1`, `strategy: Recreate` (the old pod stops before the new one starts) |
-| Service account | `automountServiceAccountToken: false` |
+| Service account | `serviceAccountName: sendora`, `automountServiceAccountToken: false`, `enableServiceLinks: false` |
 | Shutdown | `terminationGracePeriodSeconds: 60` |
 | Pod security context | `runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `fsGroupChangePolicy: OnRootMismatch`, `seccompProfile: RuntimeDefault` |
 | Container security context | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]` |
-| Resources | requests `cpu: 250m`, `memory: 256Mi`; limits `cpu: "2"`, `memory: 1Gi` (examples, not capacity guarantees) |
+| Resources | requests `cpu: 250m`, `memory: 256Mi`, `ephemeral-storage: 256Mi`; limits `cpu: "2"`, `memory: 1Gi`, `ephemeral-storage: 2Gi` (examples, not capacity guarantees) |
 | Environment | `HOST=0.0.0.0`, `PORT=8080`, `DATA_DIR=/data`, `SENDORA_DB_KEY_FILE=/run/secrets/sendora/database.key`, `SENDORA_DB_INITIALIZE=false`, `APP_URL=https://sendora.example.com`, `TZ=UTC`, plus everything in `sendora-config` |
 | Volumes | `data` (the PVC) at `/data`; `tmp` (`emptyDir`, `sizeLimit: 1Gi`) at `/tmp`, needed because the root filesystem is read-only; `database-key` (Secret `sendora-db-key`, `defaultMode: 0440`) read-only at `/run/secrets/sendora`; optional `config-secrets` (Secret `sendora-secrets`) at `/run/secrets/sendora-config` |
 | Startup probe | `GET /api/health`, every 5 s, timeout 3 s, up to 60 failures (5 minutes for start-up and migrations) |
 | Readiness probe | `GET /api/health`, every 10 s, timeout 3 s |
 | Liveness probe | `GET /api/health`, every 30 s, timeout 3 s, 3 failures |
 
-`/api/health` answers `{"status":"ok"}` while the process serves HTTP. It reports **process health only**: not storage consistency, free capacity, SMTP delivery or the end-to-end HTTPS route. It stays available during a database import (maintenance mode). The Docker `HEALTHCHECK` in the image is ignored by Kubernetes; the probes replace it.
+`/api/health` answers `{"status":"ok"}` while the process serves HTTP. It reports **process health only**: not storage consistency, free capacity, SMTP delivery or the end-to-end HTTPS route. It stays available during a database import (maintenance mode). The Docker `HEALTHCHECK` in the image (`sendora healthcheck`) is ignored by Kubernetes; the probes replace it.
+
+Since 0.1.5 there is also a real readiness check, `GET /api/health/ready` (no authentication): `200` or `503` with checks for the database, the last audit write, free disk (256 MiB in `DATA_DIR`), backup age (newest backup at most 48 hours old while backups are on; tolerated in the first hour) and the audit chain. The manifest still uses `/api/health` for all probes; to use it, change the readiness probe:
+
+```yaml
+readinessProbe:
+  httpGet:
+    path: /api/health/ready
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 3
+```
+
+Keep the liveness and startup probes on `/api/health`, so a full disk or an old backup takes the pod out of the Service instead of restarting it. Optional Prometheus metrics are served at `GET /api/metrics` when `SENDORA_METRICS_TOKEN_FILE` names a token file (mount it from a Secret like the other `_FILE` secrets); see [Configuration](Configuration).
 
 ---
 
 ## Image choice and pinning
 
-- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.1.4`. This is the published release image (the full manifest says "pin a version or digest; see the releases on GitHub"); to use your own build, replace the `image:` line.
+- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.1.5`. This is the published release image (the full manifest says "pin a version or digest; see the releases on GitHub"); to use your own build, replace the `image:` line.
 - Released images are built for `linux/amd64` and `linux/arm64` (see [Releases and images](#releases-and-images)).
-- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.1.4@sha256:<digest>`.
+- Since 0.1.5 release images are signed with cosign (keyless) and carry build-provenance and SBOM attestations. Verify the image and pin the verified digest; the commands are in the [Hardening guide](Hardening-Guide#44-verify-the-image-signature-provenance-and-sbom). An admission policy (Kyverno, Sigstore policy-controller) can enforce the signature.
+- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.1.5@sha256:<digest>`.
 
 To build and push your own image:
 
 ```sh
-IMAGE=registry.example.com/sendora:0.1.4
-docker build --build-arg VERSION=0.1.4 -t "$IMAGE" .
+IMAGE=registry.example.com/sendora:0.1.5
+docker build --build-arg VERSION=0.1.5 -t "$IMAGE" .
 docker push "$IMAGE"
 ```
 
@@ -342,7 +360,7 @@ Things to know:
 
 So:
 
-- To enforce `restricted` on the namespace, use the full manifest **without** the init container and arrange ownership through the storage.
+- Since 0.1.5 the full manifest creates the namespace with `restricted` **enforced**, so uncommenting the init container makes the pod be refused. Either arrange ownership through the storage (preferred), or lower the namespace to `baseline` for the first start and label it back afterwards.
 - With the init container (or the minimal manifest), the namespace must allow at least `baseline`.
 - If you need hostPath storage under `baseline`, use a hostPath PersistentVolume and a PVC, as in the [test volume example](#a-hostpath-persistentvolume-for-tests), not an inline `hostPath:` volume.
 
@@ -522,7 +540,7 @@ The checked-in full manifest defaults to `SENDORA_DB_INITIALIZE: "false"` and **
    kubectl -n sendora logs deploy/sendora | grep "setup code"
    ```
 
-   The line reads `first-run setup code: XXXX-XXXX-XXXX (enter it on the setup page; it changes on every restart until setup is done)`. It is printed only while the database contains no users. Instead of the generated code you can set your own with `SENDORA_SETUP_CODE` (at least 12 characters; shorter values are ignored and a random code is used).
+   The line reads `first-run setup code: XXXX-XXXX-XXXX (enter it on the setup page; it changes on every restart until setup is done)`. It is printed only while the database contains no users. Instead of the generated code you can set your own with `SENDORA_SETUP_CODE` (at least 16 characters; shorter values, one repeated character or a sequential run are ignored and a random code is used, with a log line).
 7. Complete setup privately (see [Bootstrap through a port-forward](#bootstrap-through-a-port-forward)) and create the administrator account.
 8. Set `SENDORA_DB_INITIALIZE` back to `"false"` and reapply. Keep it `false` for upgrades, restored databases and every later start.
 
@@ -684,6 +702,8 @@ Once accounts are linked to a configured provider, its type, client ID and issue
 
 Keep `SENDORA_DB_INITIALIZE` at `"false"` during upgrades. Expect a short downtime: `Recreate` is not high availability.
 
+**Upgrading to 0.1.5:** everyone must sign in again once. New defaults apply only to new installations (an upgraded instance keeps its `mfa_policy` and starts with password maximum age 0). Remove `SENDORA_LOGGING_ENABLED` and `SENDORA_LOG_RETENTION_HOURS` from the ConfigMap (they are ignored; the audit log is always on, see [Audit log](Audit-Log)). When you re-apply the new full manifest, it adds the `restricted` Pod Security labels, the ServiceAccount and the NetworkPolicies: replace the ingress namespace placeholder first, and remove a root init container. Any `*_FILE` secret must now be mode `0440`/`0400` (the Secret `defaultMode: 0440` in the examples is fine).
+
 ### Rollback
 
 Going back to an older image after an upgrade is **not supported** once new columns or tables exist. `kubectl rollout undo` alone is therefore not a rollback. Instead:
@@ -763,7 +783,7 @@ spec:
     seccompProfile: { type: RuntimeDefault }
   containers:
     - name: sendora-db
-      image: ghcr.io/mhenderik/sendora:0.1.4   # same image as the Deployment
+      image: ghcr.io/mhenderik/sendora:0.1.5   # same image as the Deployment
       command: ["sendora-db", "verify", "-source", "/data/sendora.db"]
       env:
         - { name: SENDORA_DB_KEY_FILE, value: /run/secrets/sendora/database.key }
@@ -789,6 +809,8 @@ kubectl -n sendora scale deployment/sendora --replicas=1
 ```
 
 A locked-out administrator, for example, is recovered with `command: ["sendora-db", "mfa-reset", "-source", "/data/sendora.db", "-user", "admin"]`.
+
+Since 0.1.5 the same pod can check the audit chain (`["sendora-db", "audit-verify", "-source", "/data/sendora.db"]`, add `-json` for machine output) and every stored share file (`["sendora-db", "verify-files", "-source", "/data/sendora.db", "-data-dir", "/data"]`); both exit non-zero on a problem. The pod meets the `restricted` Pod Security level and needs no network, so the default-deny NetworkPolicy does not affect it.
 
 ---
 
@@ -852,11 +874,11 @@ More general problems: [Troubleshooting](Troubleshooting).
 
 ## Releases and images
 
-Pushing a version tag (for example `v0.1.4`) to the GitHub repository runs the release workflow ([`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)). It:
+Pushing a version tag (for example `v0.1.5`) to the GitHub repository runs the release workflow ([`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)). It:
 
-- builds the image for `linux/amd64` and `linux/arm64`;
-- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.1.4`, `:0.1` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
-- attaches provenance and an SBOM.
+- runs the full test suite for that tag first, then builds the image natively for `linux/amd64` and `linux/arm64` (no emulation);
+- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.1.5`, `:0.1` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
+- signs it keylessly with cosign and publishes GitHub build-provenance and SBOM (SPDX) attestations (since 0.1.5; earlier images are unsigned). A manual release never overwrites a published version.
 
 A new package on ghcr.io is **private** until its visibility is set to public in the package settings on GitHub. For a private package, create an `imagePullSecret` with a token that has `read:packages`:
 

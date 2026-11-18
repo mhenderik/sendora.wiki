@@ -16,6 +16,7 @@ This page is for administrators. For the database schema and migrations see [Dat
 - [Offline plaintext-to-SQLCipher migration](#offline-plaintext-to-sqlcipher-migration)
 - [Moving between local and Docker storage](#moving-between-local-and-docker-storage)
 - [Upgrades](#upgrades)
+- [Upgrading to 0.1.5](#upgrading-to-015)
 - [sendora-db command reference](#sendora-db-command-reference)
 
 ---
@@ -28,7 +29,7 @@ All state lives in `DATA_DIR` (in the container: `/data`). Accounts survive rest
 
 | Path | Contents |
 | --- | --- |
-| `sendora.db` | The SQLCipher-encrypted database: accounts, bcrypt password hashes, settings, provider links and secrets, share and file metadata, tokens, download history, mail queue |
+| `sendora.db` | The SQLCipher-encrypted database: accounts, bcrypt password hashes, settings, provider links and secrets, share and file metadata, tokens, download history, mail queue, audit log |
 | `sendora.db-wal`, `sendora.db-shm` | SQLite write-ahead log and coordination files, when present |
 | `shares/<share id>/` | The published files, one folder per share |
 | `uploads/` | Parts of uploads that are not finished yet |
@@ -155,7 +156,8 @@ The imported file is treated as untrusted input:
 
 - It is inspected without trusting its schema (`trusted_schema` off).
 - Triggers, views and extra indexes in it are dropped; only this version's own are recreated.
-- Sessions, password-reset and verification codes and the signing secret are cleared, so **everyone must sign in again**.
+- Sessions, password-reset and verification codes, pending MFA-reset confirmation links and the signing secret are cleared, so **everyone must sign in again**.
+- **This instance's audit log is kept**; the audit log in the backup is not imported. The stop before the import is recorded.
 - Address blocks (`ip_bans`) are cleared.
 - Unfinished upload sessions in the file are discarded.
 - Every file location is rewritten to this server's `DATA_DIR/shares/<share id>/<file name>`.
@@ -164,7 +166,7 @@ The review shows the number of users, administrators, shares and files, warnings
 
 ### Step 2: Import
 
-1. Type `IMPORT` and enter your current password.
+1. Type `IMPORT` and enter your current **local** password (an administrator without one must set a password under their profile first). The import is a critical action: it is recorded in the audit log before it runs and refused if that record cannot be stored.
 2. Sendora switches to maintenance mode and writes a **pre-import backup** of the current database (`sendora-preimport-...`, listed under Backups, never pruned automatically). If that backup fails, nothing is changed.
 3. It swaps the database, clears upload staging, and **restarts itself** (the process re-executes in place; in Docker the container keeps running).
 
@@ -186,7 +188,9 @@ Some default maintenance is destructive. Review it before you rely on the data d
 | Files of expired shares | `clean_files_days` after expiry (default 7) | `auto_clean_files` (default on), `clean_files_days` |
 | Download history | older than 90 days | fixed |
 | Never-confirmed self-registrations | after 48 hours | fixed |
-| Activity log entries | after the retention period (1–24 hours) | `log_retention_hours` |
+| Audit log records | after the retention period (90–365 days, default 90) | `audit_retention_days` |
+| Expired or used MFA-reset requests | automatically | fixed |
+| Sessions (refresh tokens) | at sign-out or expiry (at most 30 days) | fixed |
 
 ## Offline plaintext-to-SQLCipher migration
 
@@ -266,14 +270,15 @@ See [Docker-Deployment](Docker-Deployment).
 
 ### Docker Compose
 
-The supplied `docker-compose.yml` builds from source. Update the source to the new release, then rebuild and restart:
+The Compose files in [`deploy/compose/`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/README.md) use the published image. Set the new version in `.env` (`SENDORA_VERSION=0.1.5`), then:
 
 ```sh
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 docker compose logs -f
 ```
 
-If you changed the Compose file to use the published image, change the tag and run `docker compose up -d`. Keep `SENDORA_DB_INITIALIZE=false`.
+The development `docker-compose.yml` in the repository root builds from source: update the source, then `docker compose up -d --build`. Keep `SENDORA_DB_INITIALIZE=false`.
 
 ### Kubernetes
 
@@ -294,6 +299,21 @@ Build the new version as described in [Installation-From-Source](Installation-Fr
 - Some security or session changes can require everyone to sign in again; accounts are not affected.
 - New installations get new defaults; an upgraded database keeps its existing values (for example the old 10 GiB storage quota, see [Accounts-and-Authentication](Accounts-and-Authentication#storage-quotas)).
 
+## Upgrading to 0.1.5
+
+Read the [0.1.5 changelog](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md). What changes for an existing installation:
+
+- **Everyone must sign in again.** Access, second-step and share-unlock tokens are now signed with separate keys derived from the stored secret, so existing tokens stop working. Recipients of password-protected shares enter the password again. Accounts are not affected.
+- **New defaults apply only to new installations.** An upgraded installation keeps its stored `mfa_policy` (new installations: `optional`), and `account_password_max_age_days` starts at **0** (never) when accounts already exist (new installations: 365), so nobody is forced to change their password at the upgrade. Turn it on deliberately; existing passwords then count as set at the upgrade.
+- **Raised minimums:** a stored `account_password_min_length` below 8 is raised to 8. The password history (`account_password_history`, default 5) starts empty.
+- **Audit log:** the old 24-hour activity log is **dropped** by the migration (export it first if you need it) and replaced by the always-on [audit log](Audit-Log), retention 90 days by default. `logging_enabled`, `log_retention_hours` and their `SENDORA_*` variables are ignored; remove them.
+- **Secret files:** Sendora now refuses to start when `JWT_SECRET_FILE`, the SMTP password file or a provider client-secret file is group-writable, world-accessible or owned by another user. Fix the modes (`0400`/`0440`) before upgrading. `JWT_SECRET` needs at least 8 distinct characters; `SENDORA_SETUP_CODE` at least 16 characters.
+- **Admin screens:** two-step verification, the account password policy, sessions and audit-log settings moved to **Admin → Security**; the *Logs* tab is now *Audit log*.
+- **Image:** Debian 13 "trixie", `sendora healthcheck` replaces wget in the health check. Custom health checks that call `wget` inside the container must change. Images are signed from 0.1.5 ([verify them](Security-Notes#verifying-release-images)).
+- **Kubernetes:** the example manifest now enforces Pod Security "restricted" and ships default-deny NetworkPolicies; replace the ingress namespace placeholder before applying it (see [Kubernetes deployment](Kubernetes-Deployment)).
+- **Files:** new uploads use encrypted file format v2; files from 0.1.2–0.1.4 stay readable. Optionally check all files with `sendora-db verify-files` (below).
+- Administrators can no longer set another user's password; use **Send password reset link**.
+
 ## sendora-db command reference
 
 `sendora-db` is the offline database tool. Stop Sendora before using it. `-key-file` defaults to the `SENDORA_DB_KEY_FILE` environment variable.
@@ -306,6 +326,8 @@ Build the new version as described in [Installation-From-Source](Installation-Fr
 | `verify -plaintext -source <db>` | Check a legacy plaintext database |
 | `snapshot-plaintext -source <db> -destination <new>` | Verified standalone copy of a legacy plaintext database |
 | `migrate -source <plaintext db> -destination <new> [-key-file]` | Encrypted export of a plaintext database |
+| `verify-files -source <db> -data-dir <dir> [-key-file] [-json] [-all] [-names] [-progress]` | Check every stored share file (header, size, file ID, chunk tags, SHA-256) and list orphans; problems only unless `-all`; `-json` writes JSON Lines; exit status non-zero on any problem (see [Encryption](Encryption#verify-it-yourself)) |
+| `audit-verify -source <db> [-key-file] [-json]` | Verify the audit-log chain; exit status non-zero on a break (see [Audit log](Audit-Log#tamper-evidence-and-verification)) |
 | `mfa-reset -source <db> -user <name> [-key-file]` | Remove all two-step factors and sessions of one user (see [Accounts-and-Authentication](Accounts-and-Authentication#recovery)) |
 
 Destinations must not exist; the tool never replaces a database.

@@ -39,10 +39,10 @@ Then `upload_sessions` (with `quota_owner_id`) and `upload_files` rows are inser
 
 ### 2. Chunks (`uploadChunk`)
 
-* Holds `lockStripe(&s.uploadLocks, id)` for the whole request.
+* One chunk per session at a time (`chunkBusy`): a second chunk while one is in flight → **409** `{busy:true, received}` with `Retry-After: 1`; the web client waits and retries.
 * `Upload-Offset` header required (400). It must equal `received` in the DB, otherwise **409** `{error:"offset mismatch", received}` — the client then resumes from `received`.
-* Writes at the offset into `uploads/<id>/<idx>.part`; at most `min(size-offset, 64 MiB)` per request. More → truncate back, 413 "chunk exceeds declared size".
-* Updates `upload_files.received` to `offset+n` even when the copy ended with an error, so a broken connection keeps the bytes that arrived.
+* The body is first received into `uploads/<id>/<idx>.chunk` **without** holding the stripe lock (since 0.1.5), so a slow chunk no longer blocks other users. At most `min(size-offset, 64 MiB)` per request; more → 413 "chunk exceeds declared size".
+* Then `lockStripe(&s.uploadLocks, id)` is taken only for the offset re-check, the copy into `<idx>.part` at the offset and the `upload_files.received` update. Bytes that arrived before a broken connection are still kept.
 * Body deadlines: see [Transfer deadlines](#transfer-deadlines-and-minimum-speed).
 
 Resume = `GET /api/uploads/{id}`, then continue each file at `received`.
@@ -99,7 +99,7 @@ DATA_DIR/uploads/<session id>/<idx>.part
 * **Never trust `disk_path`.** `store.SharePath(dataDir, longID, diskPath)` uses only the base name of the stored path under `DATA_DIR/shares/<valid long id>/`. `shareFiles` (`shares.go`) applies it to every file; an unsafe record gets an empty path that cannot be opened. Imports rewrite `disk_path` the same way.
 * **Folder operations** only via `store.ShareDir`, which refuses invalid IDs (`removeShareIf`, `deleteUser`, `shareDirExists`).
 * **Upload folders**: `uploadDir(id)` maps any ID not matching `^[a-f0-9]{16,64}$` to a fixed non-existing `.invalid-session` folder.
-* **Upload paths** (`uploads.go`): `validateUploadPath` (no leading `\`, `//`, `: " * ? < > |`, control characters, trailing dot/space, Windows device names), `cleanRel` (normalise to a relative path), `validateArchivePath` (must already be canonical), `validateNewPath` (`names.go`: ≤ 1024 bytes, segments ≤ 200 bytes, no invisible format characters such as bidi overrides), `safeName` for the stored base name.
+* **Upload paths** (`uploads.go`): `validateUploadPath` (no leading `\`, `//`, `: " * ? < > |`, control characters, trailing dot/space, Windows device names, and since 0.1.5 the look-alike separators U+2215, U+FF0F and U+FF3C), `cleanRel` (normalise to a relative path), `validateArchivePath` (must already be canonical), `validateNewPath` (`names.go`: ≤ 1024 bytes, segments ≤ 200 bytes, no invisible format characters such as bidi overrides), `safeName` for the stored base name.
 * `openDownloadFile` refuses anything that is not a regular file.
 
 Deleting a share (`removeShareIf`): in the transaction the folder is renamed to `shares/.deleting-<random>` (restored if the commit fails) and removed after the commit; leftovers are removed at startup (`New`).
@@ -110,8 +110,8 @@ Public routes (`shares.go`):
 
 | Route | Handler |
 |---|---|
-| `GET /api/shares/{id}` | `readShare` — metadata; without unlock only `{password_protected, name}` |
-| `POST /api/shares/{id}/unlock` | `unlockShare` — bcrypt check, returns a 2 h share token bound to the current password hash (`sharePasswordVersion`) |
+| `GET /api/shares/{id}` | `readShare` — metadata; without unlock only `{password_protected}` (no name since 0.1.5); the 410 for an expired share has no name either |
+| `POST /api/shares/{id}/unlock` | `unlockShare` — bcrypt check, returns a 2 h share token (signed with the `share-unlock` HKDF subkey) bound to the current password hash (`sharePasswordVersion`). A client (address, IPv6 /64) is blocked after 10 failures in 10 minutes, the whole share only after 50 (`hardening.go`). A share of a disabled owner answers like an expired share. |
 | `GET/POST /api/shares/{id}/download` | `downloadShare` — the single file, or a ZIP of all files |
 | `GET /api/shares/{id}/download/*` | `downloadShareFile` — one file by `full_path` |
 | `GET /api/shares/{id}/preview/*` | `previewShareFile` |
@@ -122,15 +122,20 @@ The token is sent as `X-Share-Token` or `?token=` (`shareUnlocked`).
 
 `integrity.go` → `prepareClientDownload` / `prepareDownload`:
 
-1. **Per client**: at most 2 concurrent preparations per address (`downloadSlotsPerClient`, key `ipBanKey`), waiting up to 5 s.
-2. **Global**: 3 slots (`integritySlots`), waiting up to 5 s → else 503 "verified download preparation busy".
-3. Total size must fit `snapshotLimit()` = `SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES` (default 16 GiB) → else 413.
-4. Write a private temp file `DATA_DIR/.verified-download-*`: one file → verified copy; several → ZIP.
-5. Only after the complete snapshot verified is anything counted or sent.
+0. An invalid or unsatisfiable `Range` header → 416 before any slot is taken. Requests of one client for the same files **share one snapshot** (reference counted), so download managers with parallel range connections and resumed downloads use one snapshot and one set of slots.
+1. **Per share**: at most 2 snapshots of one share at a time (`downloadSlotsPerShare`).
+2. **Per client**: at most 2 concurrent snapshots per address (`downloadSlotsPerClient`, key `ipBanKey`), waiting up to 5 s.
+3. **Global**: 3 slots (`integritySlots`), waiting up to 5 s → else 503 "verified download preparation busy".
+4. Total size must fit `snapshotLimit()` = `SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES` (default 16 GiB) → else 413. `DATA_DIR` must have room for the snapshot plus 64 MiB (`freeDiskSpace`) → else **507** before any temporary file is written.
+5. Write a private temp file `DATA_DIR/.verified-download-*`: one file → verified copy; several → ZIP.
+6. Only after the complete snapshot verified is anything counted or sent.
+7. A snapshot may hold its slots for 2 hours (`slotHoldMax`); after that it is closed only when no reader made progress in the last minute, so transfers that keep moving are not cut off.
 
 Then `reserveDownload` (one transaction): increment `download_count` only if the share is active, unexpired and under its limit (else 410), and reserve a `download_mail_outbox` row if the owner should be notified. `downloadResponse` wraps the writer: the first 200/206 header inserts the `downloads` row and promotes the outbox row to `pending`. If the response never starts, `releaseDownloadMail` deletes the reservation. The snapshot is closed and deleted when the handler returns; the slots are released.
 
-`http.ServeContent` serves the snapshot, so Range requests work. Each request (also each Range request) goes through `reserveDownload` and therefore counts against the download limit.
+`http.ServeContent` serves the snapshot, so Range requests work. Each request (also each Range request) goes through `reserveDownload` and therefore counts against the download limit. A `download_started` audit record is written only for the first request of a download, at most once per share every 5 minutes (`download_log.go`); shares appear in the audit log only as `share#N`.
+
+A chunk of an encrypted file that fails authentication answers **409** "integrity check failed" (single, range and ZIP downloads and previews) and is recorded as `file_decrypt_failed` (row ID only, at most once per file per 10 minutes, `noteDecryptFailure`).
 
 ### ZIP creation
 
@@ -142,9 +147,9 @@ Then `reserveDownload` (one transaction): increment `download_count` only if the
 
 * Requires `allow_preview` and a share **without** a download limit (403 otherwise).
 * Only `previewTypes`: png, jpg/jpeg, webp, gif, mp4, webm, mp3, ogg, wav — never SVG, HTML or PDF.
-* The first 512 bytes must match the type's magic number (`previewSniffOK`) → else 415.
+* The first 512 bytes must match the type's magic number (`previewSniffOK`) → else 415 (409 when the first chunk of an encrypted file fails authentication).
 * Headers: real image/media type, `Content-Disposition: inline`, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `no-store`.
-* Logged at most once per share every few minutes and only for the first Range request (`preview_log.go`).
+* Recorded in the audit log at most once per share every few minutes and only for the first Range request (`preview_log.go`).
 
 ## Transfer deadlines and minimum speed
 
@@ -174,7 +179,9 @@ Expired, unused child invites of open links and their guests are removed by `mai
 
 ## Encryption of stored files
 
-Since 0.1.2 `stageUploadFile` (`uploads.go`) encrypts a finished upload while it moves from the `.part` file to `DATA_DIR/shares/<share id>/`. It uses `internal/filecrypt`: 64 KiB chunks sealed with AES-256-GCM, a per-file key from HKDF-SHA256 (master key derived from the database key, random 32-byte salt in the file header), the chunk index as nonce and a "last chunk" flag as additional data. The SHA-256 of the plaintext is computed in the same pass, so there is no second read. The `files.enc` column marks encrypted files; older files stay plain.
+Since 0.1.2 `stageUploadFile` (`uploads.go`) encrypts a finished upload while it moves from the `.part` file to `DATA_DIR/shares/<share id>/`. It uses `internal/filecrypt`: 64 KiB chunks sealed with AES-256-GCM, a per-file key from HKDF-SHA256 (master key derived from the database key, random 32-byte salt in the file header), the chunk index as nonce. The SHA-256 of the plaintext is computed in the same pass, so there is no second read. The `files.enc` column marks encrypted files; files from before 0.1.2 stay plain.
+
+**File format v2 (0.1.5).** New files carry a random 16-byte file ID in the header (53 bytes instead of 37). The ID is stored in `files.enc_id` and is part of every chunk's additional data (`last-chunk flag || fileID`), so ciphertext copied or renamed over another file, even of equal size, is refused (id mismatch). v1 files (0.1.2–0.1.4, empty `enc_id`) stay readable. An empty file's single chunk is authenticated when opened. An encrypted store refuses uploads when the file key is missing instead of writing plaintext, and a partly written destination is removed on failure. Specification and test vectors: [`docs/FILE-FORMAT.md`](https://github.com/mhenderik/sendora/blob/main/docs/FILE-FORMAT.md). `sendora-db verify-files` checks every stored file offline ([Data model](Data-Model-and-Migrations#the-offline-tool-sendora-db)).
 
 `openStoredFile` (`shares.go`) returns a seekable plaintext reader, so `http.ServeContent`, Range requests, previews and the verified-download snapshots work unchanged. Modified, reordered or truncated files fail authentication and the download is refused with an integrity error. The unencrypted store used by tests (no key) keeps writing plain files.
 

@@ -9,6 +9,7 @@ For step-by-step hardening of a deployment (reverse proxy, HTTPS, trusted proxie
 - [Blocking repeated failed sign-ins](#blocking-repeated-failed-sign-ins)
 - [Rate limits and abuse controls](#rate-limits-and-abuse-controls)
 - [Operational caveats](#operational-caveats)
+- [Verifying release images](#verifying-release-images)
 - [Known trade-offs](#known-trade-offs)
 - [Remaining registration leak](#remaining-registration-leak)
 - [Current limitations](#current-limitations)
@@ -22,7 +23,7 @@ For step-by-step hardening of a deployment (reverse proxy, HTTPS, trusted proxie
 
 What that means for you:
 
-- The code has automated tests (Go and Node) and the behaviour was checked by hand, but **no professional developer or security specialist has reviewed it**, and there has been **no external penetration test**. Treat it accordingly, especially before exposing it to the internet or storing sensitive data in it.
+- The code has automated tests (Go and Node), the behaviour was checked by hand and it has had code reviews, but it has **not been audited by an independent security professional**, and there has been **no external penetration test**. Treat it accordingly, especially before exposing it to the internet or storing sensitive data in it.
 - Security-sensitive parts such as passkeys (WebAuthn), single sign-on and the database encryption handling are tested against software test setups and have not been verified in every real-world environment.
 - It is provided under the [MIT License](https://github.com/mhenderik/sendora/blob/main/LICENSE) **without warranty**.
 - Reviews, bug reports and responsible disclosure from experienced developers are very welcome (see [CONTRIBUTING.md](https://github.com/mhenderik/sendora/blob/main/CONTRIBUTING.md) and [Reporting a vulnerability](#reporting-a-vulnerability)).
@@ -31,11 +32,14 @@ What that means for you:
 
 **Accounts and sign-in**
 
-- Passwords are stored as bcrypt hashes (maximum 72 bytes).
+- Passwords are stored as bcrypt hashes (cost 12, maximum 72 bytes), at least 8 characters, screened against common, personal and trivial passwords, optionally against Have I Been Pwned (k-anonymity). Optional maximum age (365 days on new installations) and a password history (default 5).
 - Per-account lockout: 5 wrong passwords or codes lock password sign-in for 15 minutes.
 - Per-address blocking of repeated failures, see [below](#blocking-repeated-failed-sign-ins).
-- Optional two-step verification with authenticator apps, passkeys/security keys and recovery codes.
-- Sessions end after at most 30 days; reused refresh tokens sign out every session of the account; automatic sign-out after inactivity.
+- Two-step verification with authenticator apps, passkeys/security keys and recovery codes; policies `off`, `optional` (default), `admins`, `privileged` (administrators and auditors) and `all`.
+- Sessions end after at most 30 days; reused refresh tokens sign out every session of the account; automatic sign-out after inactivity (15 minutes for administrators). Users see and end their own sessions.
+- Access, second-step and share-unlock tokens are signed with separate keys derived (HKDF-SHA256) from the signing secret.
+- Critical administrator actions need a fresh step-up confirmation and can be limited to an address allowlist; administrators cannot set another user's password or remove their second factor without the user's confirmation.
+- Email notifications for password changes, second-factor changes, new recovery codes and sign-ins from a new browser and network.
 - Failed sign-ins take the same time whether or not the account exists.
 - Usernames are restricted to plain ASCII letters, digits, `.`, `_` and `-`, so they cannot imitate other names or email addresses.
 - External sign-in uses the authorization-code flow with PKCE, state and nonce; accounts are linked by the provider's stable ID, never by email.
@@ -48,7 +52,8 @@ Details: [Accounts-and-Authentication](Accounts-and-Authentication).
 
 **Data at rest**
 
-- The database is encrypted with SQLCipher using an external key (`SENDORA_DB_KEY_FILE`). This covers database-held secrets and mail metadata and new database backups.
+- The database is encrypted with SQLCipher using an external key (`SENDORA_DB_KEY_FILE`). This covers database-held secrets and mail metadata and new database backups. New share files are encrypted per file (format v2 binds each file to its database row; see [Encryption](Encryption)).
+- Secret files (`JWT_SECRET_FILE`, SMTP password, provider client secrets) must not be group-writable or world-accessible, or Sendora refuses to start. On Linux core dumps are disabled and the process is non-dumpable.
 - Directories are created with mode 0700 and the database and managed files with 0600 where possible.
 
 Details: [Upgrades-and-Backups](Upgrades-and-Backups#what-is-encrypted-and-what-is-not).
@@ -61,7 +66,7 @@ Details: [Upgrades-and-Backups](Upgrades-and-Backups#what-is-encrypted-and-what-
 
 **Shares and files**
 
-- Password-protected shares reveal only the share name before the password is entered. The unlock token expires after 2 hours, is bound to the current password and never leaves the site (`Referrer-Policy: no-referrer`).
+- Password-protected shares reveal nothing, not even the share name, before the password is entered (since 0.1.5). Wrong passwords: a client is blocked after 10 failures in 10 minutes, the whole share only after 50. The unlock token expires after 2 hours, is bound to the current password and never leaves the site (`Referrer-Policy: no-referrer`).
 - Previews use a fixed allowlist of content types and a sandboxing Content-Security-Policy. SVG, HTML and PDF are never shown inline.
 - SHA-256 checks on upload and download; unchecked bytes are never served.
 - File and share names may not contain invisible formatting or text-direction override characters (zero-width joiners are allowed); path segments are limited to 200 bytes; unsafe archive paths block a ZIP instead of being rewritten.
@@ -71,9 +76,10 @@ Details: [Upgrades-and-Backups](Upgrades-and-Backups#what-is-encrypted-and-what-
 
 Details: [Sharing-and-Transfers](Sharing-and-Transfers).
 
-**Activity log**
+**Audit log**
 
-- Never records IP addresses, passwords, tokens, share link IDs or typed usernames.
+- Always on and tamper-evident (HMAC-SHA256 chain), readable by administrators and auditors, with off-host forwarding. See [Audit log](Audit-Log).
+- Never records passwords, tokens, share names, link IDs or file names (shares appear as `share#N`); IP addresses only when `audit_log_ip` is on.
 - CSV export neutralises cells that a spreadsheet could read as a formula, also when they start with spaces, control characters or full-width operators.
 
 **Database import**
@@ -97,7 +103,7 @@ A fail2ban-style block per client address, on by default (`ip_ban_enabled`).
 - Public downloads, previews, token refresh and existing signed-in sessions keep working.
 - Blocks are stored in the database (table `ip_bans`), so a restart does not lift them. A database import clears them.
 - **Admin → Security** lists blocked addresses with an **Unblock** button, lets you switch the feature off, and keeps an allowlist (`ip_ban_allowlist`) of addresses or ranges that are never counted or blocked. Put your own network there; the screen shows your current address.
-- The activity log records that a block happened, but never the address.
+- The audit log records that a block happened; the address only when `audit_log_ip` is on.
 - It complements, and does not replace, the per-account lockout.
 - **Recovery** if you blocked yourself: restart with `SENDORA_DISABLE_IP_BANS=true`.
 
@@ -130,13 +136,39 @@ These measures, bounded work queues and the integrity checks are **not a complet
 - **The database key** (`SENDORA_DB_KEY_FILE`) is the only secret that cannot be regenerated: losing it makes the database, its backups and the encrypted share files unreadable. Keep a separate, protected copy and never commit it.
 - The name "Sendora" has not been checked for trademark or domain availability.
 
+## Verifying release images
+
+From 0.1.5, release images (`ghcr.io/mhenderik/sendora`) are built natively for amd64 and arm64 by the release workflow only after the full test suite passed, **signed keylessly with [cosign](https://docs.sigstore.dev/)** and published with GitHub **build-provenance and SBOM (SPDX) attestations**. Images up to and including 0.1.4 have no signature or attestations.
+
+Verify by digest; get the digest of a version from the package page or with `docker buildx imagetools inspect ghcr.io/mhenderik/sendora:<version>`.
+
+Signature (cosign 3 or newer):
+
+```sh
+cosign verify ghcr.io/mhenderik/sendora@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/mhenderik/sendora/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Build provenance and SBOM attestations (GitHub CLI):
+
+```sh
+gh attestation verify oci://ghcr.io/mhenderik/sendora:<version> -R mhenderik/sendora
+gh attestation verify oci://ghcr.io/mhenderik/sendora:<version> -R mhenderik/sendora \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+A successful check proves the image was built from this repository's release workflow for a version tag; it says nothing about whether the code is free of vulnerabilities. In Kubernetes, pin the verified digest (`image: ghcr.io/mhenderik/sendora:0.1.5@sha256:<digest>`).
+
+The image is based on Debian 13 "trixie" with base images pinned by digest, has no setuid/setgid programs and no sqlcipher shell, and uses `sendora healthcheck` instead of wget. CI runs govulncheck, npm audit, CodeQL, an image smoke test and a weekly Trivy scan; Dependabot keeps dependencies, base images and actions (pinned to commit SHAs) current. See [VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md](https://github.com/mhenderik/sendora/blob/main/docs/compliance/VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md).
+
 ## Known trade-offs
 
 These are documented, deliberate decisions, not undisclosed bugs:
 
 - **Account lockout**: anyone who knows a username can lock that account's password sign-in for 15 minutes. Administrators can unlock it.
 - **Invite tokens** are stored in the database in plain text (the database itself is encrypted).
-- **Outgoing OpenID Connect requests** are not restricted; Sendora contacts whatever issuer an administrator enters. Only administrators can configure providers, so treat provider configuration as privileged.
+- **Outgoing OpenID Connect requests** (discovery, keys, token exchange) go to addresses an administrator configures. Since 0.1.5 they refuse loopback, link-local and cloud-metadata targets after DNS resolution; private (RFC 1918) networks stay reachable on purpose, for identity providers on the local network. Treat provider configuration as privileged.
 - **Passkeys** are verified against a software authenticator and test vectors, not against every real device. Keep a recovery code.
 - **Unlock token in query strings**, for the browser reasons described above.
 
@@ -145,6 +177,8 @@ These are documented, deliberate decisions, not undisclosed bugs:
 Registration answers a taken email address exactly like a successful registration. Even so, with self-registration switched on, someone determined can still find out whether an address has an account: register a new name with that address, then try to sign in with it. Self-registration is **off by default**; keep it off or restrict it to your own domains if that matters.
 
 ## Current limitations
+
+More background: the [threat model](https://github.com/mhenderik/sendora/blob/main/docs/THREAT-MODEL.md) and the [compliance documents](Compliance-and-Privacy#compliance-documents).
 
 **Architecture**
 
@@ -169,7 +203,7 @@ Registration answers a taken email address exactly like a successful registratio
 
 **Operations**
 
-- The activity log is best effort and asynchronous; a crash can lose the latest entries. It does not replace external audit logging.
+- Someone who holds the database key and can write the database can rebuild a consistent audit chain; forward the audit log off the host to detect that. Whole-database rollback is not detected.
 - Database-only backups do not replace full storage backups. Importing a database restores the database only; share files must be copied separately.
 - There is no PWA and no stock-photo background integration.
 - Real SMTP delivery, OAuth provider configuration, browser behaviour, reverse-proxy settings and disaster recovery must be validated for each deployment. Automated tests do not establish production readiness.
@@ -182,7 +216,7 @@ Please **do not** open a public issue for a security problem.
 2. Include the version or commit, how to reproduce the problem, and what an attacker gains.
 3. Do **not** include real user data or credentials.
 
-You can expect an acknowledgement within a few days. Please allow reasonable time for a fix before you disclose the problem publicly.
+Response goals (a volunteer project, so goals, not guarantees): acknowledgement within **5 working days**, a first assessment within **14 days**, and for critical issues a fix or documented mitigation within **30 days**. Please allow reasonable time for a fix before you disclose the problem publicly.
 
 **Supported versions**: only the latest release (or the `main` branch) receives security fixes.
 

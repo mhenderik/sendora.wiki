@@ -6,7 +6,7 @@ See also: [Data model: settings and groups](Data-Model-and-Migrations#settings-a
 
 | Kind | Read where | Examples |
 |---|---|---|
-| Runtime variables (process level, not settings) | `main.go`, `server.go` → `New`, `integrity.go`, `ipban.go` | `HOST`, `PORT`, `DATA_DIR`, `APP_URL`, `JWT_SECRET`, `SENDORA_DB_KEY_FILE`, `SENDORA_DB_INITIALIZE`, `SENDORA_SETUP_CODE`, `SENDORA_TRUSTED_PROXIES`, `SENDORA_FORCE_LOCAL_LOGIN`, `SENDORA_DISABLE_IP_BANS`, `SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES` |
+| Runtime variables (process level, not settings; `serverEnvNames` in `config.go`) | `main.go`, `server.go` → `New`, `integrity.go`, `ipban.go`, `admin_allowlist.go`, `audit_forward.go`, `ops.go` | `HOST`, `PORT`, `DATA_DIR`, `APP_URL`, `JWT_SECRET`, `SENDORA_DB_KEY_FILE`, `SENDORA_DB_INITIALIZE`, `SENDORA_SETUP_CODE`, `SENDORA_TRUSTED_PROXIES`, `SENDORA_FORCE_LOCAL_LOGIN`, `SENDORA_DISABLE_IP_BANS`, `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST`, `SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES`, `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`, `SENDORA_METRICS_TOKEN_FILE`. The retired `SENDORA_LOGGING_ENABLED` and `SENDORA_LOG_RETENTION_HOURS` are accepted and ignored. |
 | Settings (rows in `settings`) | `internal/app/config.go` → `applyConfig` | `SENDORA_SMTP_HOST`, `SENDORA_MFA_POLICY`, ... — one per admin setting |
 | Sign-in providers | `config.go` → `applyProviderConfig` | `SENDORA_PROVIDER_<ID>_<FIELD>` |
 
@@ -27,6 +27,10 @@ See also: [Data model: settings and groups](Data-Model-and-Migrations#settings-a
 
 Removing a variable makes the setting editable again with its last value (nothing is reset).
 
+`APP_URL` also locks `application_url`: at start its normalised value is written to the setting and `isManagedSetting("application_url")` is true while `APP_URL` is set, so the admin screen cannot redirect emailed links.
+
+After loading, `warnConfig` logs unknown `SENDORA_*` variables, local login switched off without a provider, and the security warnings of `warnSecurityConfig` (`startup_check.go`). Every `*_FILE` secret has already passed `CheckSecretFiles` in `main` (owner root or the process user, no group-write, no world access).
+
 ## Shared validation: `normalizeSetting`
 
 `internal/app/admin.go` → `normalizeSetting(k, str) (string, error)` runs a chain of validators. Each returns `(owned bool, err error)`: `owned` means "this key is mine"; some normalise the value through a pointer.
@@ -35,20 +39,20 @@ Removing a variable makes the setting editable again with its last value (nothin
 |---|---|---|---|
 | 1 | `store.ParseQuotaBytes` | `internal/store/policy.go` | `default_storage_quota_bytes` |
 | 2 | `validateShareSetting` | `share_policy.go` | `require_share_password`, `share_password_*`, `allow_preview` |
-| 3 | `validateAccountSetting` | `account_policy.go` | `account_password_*` |
+| 3 | `validateAccountSetting` (calls `validatePasswordRotationSetting` in `password_rotation.go` first) | `account_policy.go` | `account_password_*` (min length 8–72, `account_password_max_age_days` 0–365, `account_password_history` 0–24) |
 | 4 | `validateBackgroundSetting` | `branding_background.go` | `ui_builtin_background` |
-| 5 | `validateGeneralSetting` | `settings_validation.go` | `boolSettings`, `intSettings` (ranges), `application_name`, `application_url` (normalised), `default_language`, `smtp_tls`, `smtp_host`, `smtp_user`, `smtp_from`, `ui_background` |
+| 5 | `validateGeneralSetting` | `settings_validation.go` | `boolSettings` (incl. `audit_log_ip`, `audit_forward_stdout`, `audit_forward_syslog_tls`), `intSettings` (ranges; `audit_retention_days` 90–365, `provider_session_max_hours` 1–720 added by `sessions.go`), `application_name`, `application_url` (normalised), `default_language`, `smtp_tls`, `smtp_host`, `smtp_user`, `smtp_from`, `audit_forward_syslog` (`host:port`), `audit_forward_webhook_url` (https, `http://` only for localhost), `ui_background` |
 | 6 | `validateReplyToSetting` | `mail.go` | `smtp_reply_to` (normalised) |
 | 7 | `validateIPBanSetting` | `ipban.go` | `ip_ban_enabled`, `ip_ban_allowlist` (normalised) |
 | 8 | `validateIdleSetting` | `idle.go` | `idle_logout_minutes` |
-| 9 | `validateMFASetting` | `mfa.go` | `mfa_policy`, `mfa_totp_enabled`, `mfa_webauthn_enabled` |
-| 10 | `validateLogSetting` | `eventlog.go` | `logging_enabled`, `log_retention_hours` |
+| 9 | `validateMFASetting` | `mfa.go` | `mfa_policy` (`off`, `optional`, `admins`, `privileged`, `all`), `mfa_totp_enabled`, `mfa_webauthn_enabled`, `mfa_reminder_days` (0–365) |
+| 10 | `validateAccountSecuritySetting` | `stepup.go` | `notify_new_signin`, `password_breach_check_online`, `terms_acceptance_required`, `admin_stepup_minutes` (1–60), `admin_idle_logout_minutes`, `admin_ip_allowlist` (normalised), `privacy_url`/`terms_url` (https), `terms_version` |
 | 11 | `normalizeLocalLoginSetting` | `local_login.go` | `local_login_enabled` |
 | 12 | `normalizeRegistrationDomains` | `registration_domains.go` | `registration_email_domains` |
 
 Keys that no validator owns are stored as given (today only `smtp_pass`). Booleans must be exactly `true`/`false` after step 4; integers use `parseStrictInt` (digits only, inside the range).
 
-Checks that are **not** in `normalizeSetting` and therefore only apply in the admin screen (`putSettings`): turning local login off needs a safe state (`localLoginSafe`); changing SMTP host/port/user/TLS needs the password again (`msgSMTPPasswordAgain`); enforcing MFA needs a factor for the acting admin (`msgMFAEnforceSelf`).
+Checks that are **not** in `normalizeSetting` and therefore only apply in the admin screen (`putSettings`): turning local login off needs a safe state (`localLoginSafe`); changing SMTP host/port/user/TLS needs the password again (`msgSMTPPasswordAgain`); enforcing MFA needs a factor for the acting admin (`msgMFAEnforceSelf`); security settings need a fresh step-up and an `admin_ip_allowlist` must contain the caller's address (`guardSettingsUpdate`, `stepup.go`). Every settings change is audited as `settings_changed` with old and new values (secret values never).
 
 ## Managed settings and the UI lock
 
@@ -74,11 +78,11 @@ The admin API refuses to update or delete managed providers (`providers.go` → 
 
 | Step | File | What to do |
 |---|---|---|
-| 1. Default | `internal/store/store.go` → `defaults` | Add `{"my_key", "<group>", "<default>"}`. `seed` inserts it with `INSERT OR IGNORE` on the next start; existing installs get the default. Pick the group deliberately (`system`, `ui`, `email`); `SetSetting` would otherwise create it as `system`. |
+| 1. Default | `internal/store/store.go` → `defaults` | Add `{"my_key", "<group>", "<default>"}`. `seed` inserts it with `INSERT OR IGNORE` on the next start; existing installs get the default unless a migration inserted another value first (pattern: `migratePasswordPolicy` stores `account_password_max_age_days=0` on installations that already have accounts). Pick the group deliberately (`system`, `ui`, `email`); `SetSetting` would otherwise create it as `system`. |
 | 2. Validation | Existing `validate*Setting` or `boolSettings`/`intSettings` in `settings_validation.go`; or a new `validateXxxSetting(key, val) (owned bool, err error)` called from `normalizeSetting` | Fail closed; return an English message (it is shown to users — see translations below). |
 | 3. Reading | Handler code | `s.St.Setting`, `SettingBool`, `SettingInt(key, def)` — or a typed helper that falls back to a safe value on corrupt data (pattern: `idleLogoutMinutes`, `mfaGlobal`). Never call it with a transaction or rows open. |
 | 4. Public? | `server.go` → `bootstrap` | Only if the SPA needs it before login. |
-| 5. Admin UI | `web/src/views/admin/SettingsView.vue` (or `Security.vue`, `Branding.vue`, ...) | Add the input with `:disabled="m('my_key')"`; wrap labels in `t('…')`/`tr('…')`, then run `node web/scripts/i18n-keys.mjs` and add the Dutch text to `web/src/i18n/nl.json`. |
+| 5. Admin UI | `web/src/views/admin/SettingsView.vue` (or `SecuritySettings.vue` for the Security tab, `Branding.vue`, ...) | Add the input with `:disabled="m('my_key')"`; wrap labels in `t('…')`/`tr('…')`, then run `node web/scripts/i18n-keys.mjs` and add the Dutch text to `web/src/i18n/nl.json`. |
 | 6. Docs | wiki [Configuration](Configuration) and `docs/configuration.md` | Add a row `SENDORA_MY_KEY` / default / `my_key` to the settings table (and wherever the feature is described). |
 | 7. Tests | `internal/app/config_test.go`, `admin_hardening_test.go` | Valid and invalid values via `PUT /api/settings` and via the environment; managed lock. |
 

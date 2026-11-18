@@ -30,7 +30,7 @@ web/
     style.css           global styles and CSS variables
     i18n/               dictionaries, t()/tr()/terr()
     views/              one file per page;  views/admin/ = admin tabs
-    components/         MfaSecurity.vue, PasswordHints.vue, QrCode.vue
+    components/         MfaSecurity.vue, PasswordHints.vue, QrCode.vue, FileTree.vue, StepUpDialog.vue, SessionsCard.vue, ...
     *.mjs / *.js        framework-free helpers (most have a *.test.mjs)
     assets/             bundled background images (+ CREDITS.md)
 ```
@@ -50,7 +50,9 @@ The app is mounted only after **both** the public bootstrap data and an attempt 
 
 [`App.vue`](https://github.com/mhenderik/sendora/blob/main/web/src/App.vue) holds everything that is on every page:
 
-- Header: full navigation for signed-in non-guest users (Upload, My shares, Admin if `session.user.admin`, Profile, language menu, Sign out); a minimal header otherwise.
+- Header: full navigation for signed-in non-guest users (Upload, My shares, Admin if `session.user.admin`, Profile, language menu, Sign out); auditors see only Audit log, Access review and Profile (`nav.mjs`); a minimal header otherwise.
+- Global dialogs: the step-up re-authentication dialog (`StepUpDialog.vue`, registered with `setStepUpHandler`), terms acceptance (`TermsDialog.vue`), the two-step verification reminder (`mfa-prompt.mjs`, after `mfa_reminder_days`) and the password expiry banner (`password-expiry.mjs`, from 14 days before). Dialogs keep keyboard focus inside (`focus-trap.mjs`); the sign-out warning always shows above the reminder.
+- Footer: version for signed-in users and the privacy/terms links (`LegalLinks.vue`).
 - Logo (`/api/branding/logo` if `app.boot.has_logo`, else `/logo.svg`) and background (uploaded images rotate by day of month, otherwise the bundled one from `backgrounds.js`), applied through the CSS variable `--shell-bg`.
 - `document.title` = optional `pageTitle` from `state.js` + application name.
 - Language choice: for a signed-in non-guest user `chooseLanguage()` saves `ui_language` with `PUT /api/users/me` (which may return a new access token); otherwise only `localStorage`.
@@ -64,11 +66,12 @@ The app is mounted only after **both** the public bootstrap data and an attempt 
 | Path | View | meta |
 |---|---|---|
 | `/` | `Upload.vue` | `auth` |
-| `/login`, `/setup`, `/register`, `/forgot-password`, `/reset-password/:token` | public pages | — |
-| `/share/:id` | `Share.vue` (recipient page) | — |
+| `/login`, `/setup`, `/register`, `/forgot-password`, `/reset-password/:token`, `/mfa-reset/:token` | public pages (`MfaResetConfirm.vue` confirms an administrator's MFA reset request) | `public` on the email-link pages |
+| `/share/:id` | `Share.vue` (recipient page) | `public` |
 | `/invite/:token` | `Invite.vue` (reverse share) | — |
 | `/shares`, `/profile` | `MyShares.vue`, `Profile.vue` | `auth` |
-| `/admin/*` | `admin/Admin.vue` with child tabs | `auth`, `admin` |
+| `/audit`, `/access-review` | `Audit.vue`, `admin/AccessReview.vue` (also for auditors) | `auth`, `auditor` |
+| `/admin/*` | `admin/Admin.vue` with child tabs; `/admin/logs` is the same `Audit.vue` | `auth`, `admin` |
 | anything else | redirect to `/` | — |
 
 The single `beforeEach` guard, in order:
@@ -76,10 +79,11 @@ The single `beforeEach` guard, in order:
 1. `app.boot.setup_needed` → everything goes to `/setup`.
 2. `meta.auth` without `session.user` → `/login?next=<fullPath>`.
 3. `meta.auth` and the user has `must_change_password` or `mfa_enroll_required` → `/profile`.
-4. `meta.admin` without `session.user.admin` → `/`.
-5. Guests (`is_guest`) may only see `/`, `/invite/...` and `/share/...`.
+4. `meta.admin` without `session.user.admin` → `/`; `meta.auditor` without `session.user.auditor` → `/`.
+5. Auditors may only see `/audit`, `/access-review`, `/profile` and `public` pages; everything else → `/audit`.
+6. Guests (`is_guest`) may only see `/`, `/invite/...` and `public` pages.
 
-The guard is **convenience only**. Every API endpoint enforces authentication and admin rights itself (`s.auth` and `s.admin` middleware groups in `Router()`, `internal/app/server.go`). Never rely on the router for security.
+The guard is **convenience only**. Every API endpoint enforces authentication and admin rights itself (`s.auth`, `s.auditor` and `s.admin` middleware groups in `Router()`, `internal/app/server.go`). Never rely on the router for security.
 
 ## Global state: `state.js`
 
@@ -104,7 +108,7 @@ Default language: `boot.default_language` is applied only when the browser has n
 
 - **Token in memory only.** `session = reactive({ token, user, ready })`. The access token is never written to `localStorage`/`sessionStorage`; a page reload restores it through `POST /api/auth/refresh`, which uses the HTTP-only refresh cookie (see [Authentication-Internals](Authentication-Internals)).
 - **`refresh()` is de-duplicated**: concurrent callers share one promise (`refreshing ??= fetch(...)`). On failure token and user are cleared and `false` is returned.
-- **`api(path, opts)`**: JSON-encodes plain objects (not `FormData`, strings, `Blob`, `ArrayBuffer`), adds `Authorization: Bearer`, and on a `401` **while a token exists** calls `refresh()` once and repeats the request. Pass `noRetry: true` to skip that where a 401 is an expected answer (sign-in and MFA steps in `Login.vue`, invite acceptance in `Invite.vue`).
+- **`api(path, opts)`**: JSON-encodes plain objects (not `FormData`, strings, `Blob`, `ArrayBuffer`), adds `Authorization: Bearer`, and on a `401` **while a token exists** calls `refresh()` once and repeats the request. A `401 {code:"stepup_required"}` opens the step-up dialog and repeats the request once after confirmation (`noStepUp: true` skips it); a `403 {code:"terms_required"}` sets `termsState.pending`. Pass `noRetry: true` to skip that where a 401 is an expected answer (sign-in and MFA steps in `Login.vue`, invite acceptance in `Invite.vue`).
 - **Errors**: a non-2xx response throws `ApiError` with `status`, `data`, `raw` (original server text) and `message` = translated text (`translateMessage(raw)`). Use `e.raw` for logic, `e.message` for display.
 - `saveBlob()` downloads an authenticated file via `fetch` and a temporary object URL; `fmtBytes()` (binary units) and `fmtDate()` (locale from the menu language through `setLocaleGetter`).
 
@@ -118,9 +122,11 @@ There are no automatic retries for network errors in `api()`; the upload code ha
 | `MyShares.vue` | Own shares: edit, add files (`uploadAll(..., { share_id })`), QR codes |
 | `Share.vue` | Recipient page: password, preview, verified or native download (`download.js`) |
 | `Login.vue`, `Register.vue`, `Forgot.vue`, `Reset.vue`, `Setup.vue`, `Invite.vue` | Account flows |
-| `Profile.vue` | Own account, password, MFA (`components/MfaSecurity.vue`) |
+| `Profile.vue` | Own account, password (last changed / expires), MFA (`components/MfaSecurity.vue`), sessions (`SessionsCard.vue`), data export and account deletion (`DataExportCard.vue`) |
+| `Audit.vue` | Audit log for auditors and administrators: word search, filters, paging, CSV/JSONL export, chain status (`audit-view.mjs`) |
+| `MfaResetConfirm.vue` | Confirms an MFA reset requested by an administrator |
 | `admin/Admin.vue` | Tab bar + nested `<router-view />` |
-| `admin/*.vue` | `Stats`, `Users`, `SettingsView`, `Branding`, `Themes`, `Providers`, `Emails`, `Security`, `Languages`, `Backups`, `Logs` |
+| `admin/*.vue` | `Stats`, `Users` (with `components/UserAccessActions.vue`: disable/enable, sign out everywhere, reset link, MFA reset, erase, rotation exemption), `AccessReview`, `SettingsView`, `Branding`, `Themes`, `Providers`, `Emails`, `Security` (IP bans plus `SecuritySettings.vue`: two-step verification, account password policy, sessions, audit log and forwarding, administrator network restriction), `Languages`, `Backups`; the "Audit log" tab is `Audit.vue` |
 
 Components: `QrCode.vue` (SVG QR code + download), `PasswordHints.vue` (live password policy hints, uses `sharepolicy.mjs`), `MfaSecurity.vue` (TOTP, recovery codes, passkeys; uses `mfa.mjs`).
 
@@ -138,6 +144,14 @@ Logic that can be tested without a browser lives in `.mjs`/`.js` files with no V
 | `idle.mjs` | Inactivity monitor |
 | `qr.mjs` | QR encoder (byte mode, ECC M, versions 1–10) returning SVG text |
 | `mfa.mjs` | base64url and WebAuthn option/credential conversion, TOTP/recovery input normalisation |
+| `stepup.mjs` | Step-up response detection, method choice, request body |
+| `mfa-prompt.mjs` | When to show the two-step verification reminder |
+| `password-expiry.mjs` | When to show the password expiry banner |
+| `audit-view.mjs`, `access-review.mjs` | Audit log query/paging/export parameters; access-review formatting |
+| `nav.mjs` | Navigation entries per role |
+| `focus-trap.mjs` | Keyboard focus inside dialogs |
+| `contrast.mjs`, `theme-draft.mjs` | Theme editor: WCAG contrast ratios, live draft preview |
+| `content-disposition.mjs` | File name from a `Content-Disposition` header (exports, backups) |
 | `quota.mjs` | Exact GB ⇄ bytes with `BigInt` |
 | `sharepolicy.mjs` | Mirrors the server password policies for instant feedback |
 | `dbimport.mjs` | Database import form checks, `waitForRestart()` |
@@ -223,7 +237,7 @@ The Vite dev server does not send this header; verify CSP-relevant changes with 
 
 ## Adding a new admin screen
 
-1. **Backend**: add the handler and register it inside the admin group (`r.Use(s.admin)`) in `Router()`, `internal/app/server.go`. Add a Go API test (see [Testing](Testing#writing-a-new-api-test)), including a non-admin `403` check. See [How-To-Extend](How-To-Extend).
+1. **Backend**: add the handler and register it inside the admin group (`r.Use(s.admin, s.adminNetwork)`) in `Router()`, `internal/app/server.go`. Add a Go API test (see [Testing](Testing#writing-a-new-api-test)), including a non-admin `403` check, and a row in `routeTable` (`route_access_test.go`). See [How-To-Extend](How-To-Extend).
 2. **View**: create `web/src/views/admin/MyScreen.vue`. Pattern from `Stats.vue`:
 
    ```vue

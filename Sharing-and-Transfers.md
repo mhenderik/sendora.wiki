@@ -12,7 +12,7 @@ This page is for users and administrators. For the code behind it see [Files-Upl
 - [Previews and gallery view](#previews-and-gallery-view)
 - [QR codes](#qr-codes)
 - [Reverse shares and open upload links](#reverse-shares-and-open-upload-links)
-- [Activity log](#activity-log)
+- [Audit log](#audit-log)
 - [Uploads](#uploads)
 - [Downloads](#downloads)
 - [Capacity and failure behaviour](#capacity-and-failure-behaviour)
@@ -55,10 +55,11 @@ Administrators can set a **share password policy** in Admin → Settings:
 
 How a protected share behaves:
 
-- Before the password is entered, visitors see only the share name.
+- Before the password is entered, visitors see nothing about the share, not even its name (since 0.1.5; the page shows a neutral title). The 410 answer for an expired share has no name either.
 - After unlocking, the browser gets a token that is valid for **2 hours** and tied to the current password. It also appears as `?token=` in download and preview links, because browsers cannot send headers for media elements and file downloads. The token never leaves the site (`Referrer-Policy: no-referrer`). If query strings in your reverse proxy's logs matter to you, configure the proxy not to log them.
 - Changing or removing the password invalidates links already unlocked in other browsers.
-- Wrong share passwords count towards the per-address blocking of repeated failures (see [Security-Notes](Security-Notes#blocking-repeated-failed-sign-ins)).
+- Wrong share passwords count towards the per-address blocking of repeated failures (see [Security-Notes](Security-Notes#blocking-repeated-failed-sign-ins)). In addition, one client (address, IPv6 /64) is blocked for a share after **10** wrong passwords in 10 minutes, and the whole share only after **50**, so one guessing client cannot lock out the other recipients.
+- Unlock tokens are signed with their own key; after the upgrade to 0.1.5 recipients enter the password again.
 
 ## Expiry
 
@@ -155,31 +156,16 @@ Details:
 - Personal invitations count towards the email limit (100 emails per user per hour).
 - **Anyone holding an open link can upload until its limit or expiry.** Share it deliberately.
 
-## Activity log
+## Audit log
 
-The activity log is **off by default**. Administrators switch it on in Admin → Settings → **Logging** and read it in Admin → **Logs**.
+Since 0.1.5 the activity log is replaced by an always-on, tamper-evident [audit log](Audit-Log), read by administrators (Admin → **Audit log**) and auditors.
 
-| Setting | Key | Default |
-| --- | --- | --- |
-| Logging enabled | `logging_enabled` | off |
-| Retention (hours, 1–24) | `log_retention_hours` | 24 |
+For shares this means:
 
-What it records:
-
-- sign-ins (success, failure, lockout), MFA events and detected session reuse,
-- share lifecycle events (created, edited, expiry changed, expired, deleted ...),
-- downloads and previews,
-- user, invitation, settings and backup actions by administrators,
-- that an address block happened (without the address).
-
-What it never contains: IP addresses, passwords, tokens, share link IDs or typed usernames. Settings changes record only the names of the changed keys.
-
-Behaviour:
-
-- Entries are deleted automatically after the retention period (never longer than 24 hours), and the log is capped at **50,000** entries.
-- Turning logging off removes **all** entries.
-- Entries are written asynchronously, so a crash can lose the latest few. The log is best effort and does not replace external audit logging.
-- Administrators can **download** the visible entries (optionally filtered) as CSV. Cells that a spreadsheet could read as a formula are neutralised, also when they start with spaces, control characters or full-width operators. The export itself is logged.
+- Share events (created, edited, expiry changed, expired, deleted, downloads, previews, integrity failures) name the share **only by number** (`share#N`), never by name, link ID or file name. An administrator can see when shares are created, changed or downloaded and by whom, but not what they are called or what they contain.
+- `download_started` is recorded for the first request of a download, at most once per share every 5 minutes. A modified chunk in an encrypted file is recorded as `file_decrypt_failed` (at most once per file per 10 minutes).
+- The recipient's IP address is stored in download records and audit records only while `audit_log_ip` is on (default off); the owner's download history never shows addresses.
+- A disabled account's share links answer like expired shares.
 
 ---
 
@@ -202,6 +188,7 @@ Files you select or drop **individually** are always uploaded, even if their nam
 2. Files are sent in **8 MiB chunks**. After a network interruption the browser retries and asks the server where to continue (resumable upload).
 3. When all chunks have arrived, the server checks the exact sizes and computes the checksum of the received bytes before publishing the share.
 4. On a **checksum mismatch** the server answers HTTP 409 and does **not** publish the share.
+5. A second chunk for the same upload while one is still being received gets `409` with `busy: true` and `Retry-After`; the browser waits and retries. A slow chunk no longer blocks other users.
 
 Resuming works while the page stays open and the selected files are still available to the browser. It is not a persistent upload manager that survives arbitrary page reloads.
 
@@ -232,7 +219,9 @@ Upload paths are rejected if they contain:
 - control characters or characters Windows does not allow,
 - a path component ending in a dot or a space,
 - invisible formatting or text-direction override characters,
-- a path segment longer than 200 bytes.
+- a path segment longer than 200 bytes,
+- the look-alike separators U+2215, U+FF0F and U+FF3C (since 0.1.5),
+- a path that would be both a file and a folder (also when appending files to a share).
 
 Relative folder paths with backslashes and Unicode names are supported. Older absolute or `..` paths are turned into relative paths; the result must still be a safe archive path.
 
@@ -270,7 +259,7 @@ The interface never turns a failed verification into a success.
 - At most **three** downloads are prepared or served at the same time.
 - One client address (for IPv6: one /64 prefix) can hold at most **two** of them. A person can download two files at once, but one slow client can never block all downloads.
 - A further download waits up to **5 seconds** for a slot and then fails with HTTP 503.
-- A slot is held until serving has finished.
+- A slot is held until serving has finished, for at most 2 hours unless the transfer keeps moving. At most 2 snapshots of one share exist at a time; parallel range connections from one client share one snapshot.
 
 **Snapshot size**
 
@@ -289,7 +278,9 @@ The interface never turns a failed verification into a success.
 
 | HTTP status | Meaning |
 | --- | --- |
-| 409 | Source checksum or size mismatch, or unsafe ZIP path |
+| 409 | Source checksum or size mismatch, unsafe ZIP path, or "integrity check failed" (a modified chunk in an encrypted file, also for range, ZIP and preview requests) |
+| 416 | Invalid or unsatisfiable `Range` (no slot is taken) |
+| 507 | Not enough room in the data directory for the snapshot plus a 64 MiB margin |
 | 404 | A file is missing |
 | 413 | The download would exceed the snapshot limit |
 | 503 | No slot free, storage unavailable or preparation failed |

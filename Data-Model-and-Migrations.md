@@ -20,24 +20,29 @@ Base tables are in the `schema` constant of [`internal/store/store.go`](https://
 
 | Table | Holds | Added columns / notes (migration) |
 |---|---|---|
-| `users` | Accounts incl. guests (`is_guest`). `password_hash=''` = provider-only or guest. Triggers `users_email_insert`/`users_email_update` refuse a duplicate email (case-insensitive) for new/changed rows. | `quota_bytes`, `quota_inherits_default`, `login_failures`, `login_locked_until` (`MigratePolicy`); `mfa_policy`, `mfa_epoch` (`migrateMFA`); `pending_registration` (`migratePendingRegistration`); `language`, `ui_language` (`migrateMailLocalization`); unique `username COLLATE NOCASE` index (`migrateUsernameCase`). |
+| `users` | Accounts incl. guests (`is_guest`). `password_hash=''` = provider-only or guest. Triggers `users_email_insert`/`users_email_update` refuse a duplicate email (case-insensitive) for new/changed rows. | `quota_bytes`, `quota_inherits_default`, `login_failures`, `login_locked_until` (`MigratePolicy`); `mfa_policy`, `mfa_epoch` (`migrateMFA`); `pending_registration` (`migratePendingRegistration`); `language`, `ui_language` (`migrateMailLocalization`); unique `username COLLATE NOCASE` index (`migrateUsernameCase`); `is_auditor` (`migrateAudit`); `disabled_at`, `disabled_by`, `disabled_reason`, `created_by`, `last_login_at`, `role_changed_at`/`_by`, `email_changed_at`/`_by` (`migrateAccounts`); `terms_accepted_version`, `terms_accepted_at`, `erased_at` (`migrateAccountSecurity`); `password_changed_at`, `password_rotation_exempt`, `password_expiry_warned_at` (`migratePasswordPolicy`). |
 | `settings` | `key`, `value`, `grp` — all configuration and email templates. | See [Settings and groups](#settings-and-groups). |
-| `refresh_tokens` | SHA-256 of refresh tokens, `user_id`, `expires_at`. | `issued_at` (`migrateIdle`), `session_started` (`migrateSessions`). |
+| `refresh_tokens` | SHA-256 of refresh tokens, `user_id`, `expires_at`. One session = one refresh-token family. | `issued_at` (`migrateIdle`), `session_started` (`migrateSessions`); `session_id` (indexed; carried in the access token as `sid`), `user_agent`, `ip`, `auth_method` (`migrateAccounts`). |
 | `refresh_spent` | Rotated refresh-token hashes for reuse detection. | `migrateSessions`. |
 | `revoked_access_tokens` | Hashes of logged-out access tokens until expiry. | |
 | `password_resets` | Reset/welcome token hashes. | `kind` = `reset` or `welcome` (`MigratePolicy`). |
-| `email_verifications` | One 6-digit code per user. | |
+| `email_verifications` | One 8-digit code per user (6 digits before 0.1.5). | |
 | `verification_attempts` | Attempt counter per user for verification codes. | **Created in `internal/app/server.go` → `New`**, not in the store; listed in `externalTables` in `import.go`. |
 | `shares` | Share metadata: `long_id` (public ID and folder name), password hash, status (`active`/`expired`), limits, expiry, `user_id` (owner), `invite_id`. | |
-| `files` | Files of a share: `name`, `full_path` (path inside the share/ZIP), `size`, `type`, `disk_path`. | `sha256`, `integrity`, `enc` (`migrateIntegrity`; `enc=1` means the stored file is encrypted, see [Encryption](Encryption)). |
-| `downloads` | Download start records (`ip`, `file_id`, `created_at`); kept 90 days. | index `downloads_share_history` (`migrateMailLocalization`). |
+| `files` | Files of a share: `name`, `full_path` (path inside the share/ZIP), `size`, `type`, `disk_path`. | `sha256`, `integrity`, `enc`, `enc_id` (`migrateIntegrity`; `enc=1` means the stored file is encrypted; `enc_id` is the hex of the 16-byte file ID of format v2, empty for v1 and plain files; see [Encryption](Encryption) and [`docs/FILE-FORMAT.md`](https://github.com/mhenderik/sendora/blob/main/docs/FILE-FORMAT.md)). |
+| `downloads` | Download start records (`ip`, `file_id`, `created_at`); kept 90 days. `ip` stays empty unless `audit_log_ip` is on (`BlankDownloadIPs`, `migrateDownloadIP`). | index `downloads_share_history` (`migrateMailLocalization`). |
 | `upload_sessions` | Resumable uploads in progress; quota reservation. | `quota_owner_id` + triggers "required" and "immutable" (`MigratePolicy`); `share_id` for append uploads (`migrateShareAppend`). |
 | `upload_files` | Declared files of a session: `idx`, `size`, `received`. | `sha256` (`migrateIntegrity`). |
 | `themes` | Colour themes, bundled and custom; one `active`. | Seeded by `seed`. |
 | `auth_providers` | Sign-in providers (type, client ID/secret, issuer, flags). | `managed` (`migrateManagedProviders`). |
 | `user_auth_providers` | Links `(provider_id, provider_user_id)` → `user_id`. | |
 | `reverse_invites` | Upload invitations; guest user per accepted invite. | `reusable`, `max_uploads`, `parent_id` (`migrateReverseOpen`). |
-| `event_log` | Optional activity log. | |
+| `audit_log` | Tamper-evident audit log: `seq`, `ts`, `category`, actor (`actor_id`, `actor_name`, `actor_role`), `action`, `target`, `outcome`, `detail`, `ip`, `prev_hash`, `hash` (HMAC-SHA256 chain keyed from the database key). Append-only apart from the retention purge. | `migrateAudit` (also drops the old `event_log` table and the `logging_enabled`/`log_retention_hours` settings). See [Audit log](Audit-Log). |
+| `audit_checkpoint` | One row: seq, hash and MAC of the last record removed by retention, so the remaining chain still verifies. | `migrateAudit`. |
+| `audit_guard` | One counter `gen`, raised by triggers on every UPDATE/DELETE of `audit_log` and every out-of-order INSERT; a change restarts the incremental verification. | `migrateAudit`. |
+| `password_history` | Bcrypt hashes of earlier passwords (newest `account_password_history` per account; cascade on delete). | `migratePasswordPolicy`. |
+| `user_signin_seen` | Keyed hashes of (browser family, address class) per account for the new-sign-in notification; no addresses. | `migrateAccountSecurity`. |
+| `mfa_reset_requests` | Hash of the emailed MFA-reset confirmation link, user, requester, expiry (24 h), `used`. Purged when expired or used. | `migrateMFA`. |
 | `user_totp`, `user_recovery_codes`, `user_webauthn` | MFA factors. | `migrateMFA`. |
 | `ip_bans` | Persistent address bans. | `migrateIPBans`. |
 | `ui_translations` | Imported UI dictionaries. | `migrateUITranslations`. |
@@ -54,7 +59,8 @@ Time columns: values written by Go are bound by the driver as text in `SQLiteTim
 for _, step := range []func() error{s.MigratePolicy, s.migrateIntegrity, s.migrateReverseOpen,
     s.migrateShareAppend, s.migrateMFA, s.migrateIdle, s.migrateUITranslations, s.migrateUsernameCase,
     s.migrateIPBans, s.migrateReplyToFormat, s.migrateSessions, s.migratePendingRegistration,
-    s.migrateManagedProviders} { ... }
+    s.migrateManagedProviders, s.migrateAudit, s.migrateAccounts, s.migrateDownloadIP,
+    s.migrateAccountSecurity, s.migratePasswordPolicy} { ... }
 s.seed()                       // default settings and themes: INSERT OR IGNORE
 s.migrateMailLocalization()    // needs seeded template settings
 s.migrateMailLanguages()
@@ -75,7 +81,8 @@ s.DB.Exec(`CREATE TABLE IF NOT EXISTS refresh_spent (...)`)
 
 Rules that follow from the code and from [`CONTRIBUTING.md`](https://github.com/mhenderik/sendora/blob/main/CONTRIBUTING.md):
 
-* **Only add.** `ALTER TABLE ... ADD COLUMN`, `CREATE TABLE/INDEX/TRIGGER IF NOT EXISTS`, `INSERT OR IGNORE`. Never drop, rename or change a column type; databases and backups from every earlier version must still open and migrate.
+* **Only add.** `ALTER TABLE ... ADD COLUMN`, `CREATE TABLE/INDEX/TRIGGER IF NOT EXISTS`, `INSERT OR IGNORE`. Never drop, rename or change a column type; databases and backups from every earlier version must still open and migrate. The one deliberate exception is `migrateAudit` in 0.1.5, which drops the retired `event_log` table (24 hours of best-effort entries at most) and its two settings.
+* **Defaults for new installations only.** `seed` uses `INSERT OR IGNORE`, so a changed default never touches an existing value. When an existing installation needs a different starting value, a migration that runs before `seed` inserts it (`migratePasswordPolicy`: `account_password_max_age_days=0` when accounts exist; new installations get 365). Floors are enforced by raising lower stored values (`audit_retention_days` to 90, `account_password_min_length` to 8), with a log line.
 * A new `NOT NULL` column needs a `DEFAULT`. Choose the default that keeps existing rows' behaviour (e.g. `pending_registration DEFAULT 0` so existing accounts are never auto-deleted).
 * Backfills only touch rows that are clearly in the old state (`UPDATE ... WHERE issued_at IS NULL` in `migrateIdle`; `refinedMailDefaults` only replaces a template that still equals the previous default).
 * A migration may refuse to start rather than silently drop data (`MigratePolicy` fails on unattributable upload reservations).
@@ -95,14 +102,14 @@ Rules that follow from the code and from [`CONTRIBUTING.md`](https://github.com/
 
 | Group | Contents | Editable via |
 |---|---|---|
-| `system` | Most settings (expiry, sizes, policies, MFA, logging, ...) | `GET/PUT /api/settings`, `SENDORA_*` |
+| `system` | Most settings (expiry, sizes, policies, MFA, audit log, account security, ...) | `GET/PUT /api/settings`, `SENDORA_*` |
 | `ui` | Name, language, backgrounds, logo/favicon file names | same (logo/favicon only via upload endpoints) |
 | `email` | `smtp_*` | same |
 | `uploads` | `default_storage_quota_bytes` (inserted by `MigratePolicy`) | same |
 | `email_templates` | `tpl_<event>[_<lang>]`, `subj_<event>_<lang>` | `/api/email-templates` only |
-| `secret` | `jwt_secret` (group set in `app.New`) | never exposed |
+| `secret` | `jwt_secret` (group set in `app.New`), `audit_key_fingerprint` (fingerprint of the database key at the last start; a change is audited as `key_fingerprint_changed`) | never exposed |
 
-Access: `Store.Setting`, `SettingBool` (`"true"` case-insensitive), `SettingInt(key, def)`, `SetSetting` (upsert; **new keys get group `system`**; bumps `SettingsGen` used by the event-log cache). `putSettings` writes with its own transaction and only updates existing keys outside `secret`/`email_templates`.
+Access: `Store.Setting`, `SettingBool` (`"true"` case-insensitive), `SettingInt(key, def)`, `SetSetting` (upsert; **new keys get group `system`**; bumps `SettingsGen`, used by the cached `audit_log_ip` value; `SettingsChanged` bumps it after the settings screen's own transaction). `putSettings` writes with its own transaction and only updates existing keys outside `secret`/`email_templates`.
 
 Settings are read from the DB on every use — there is no general cache.
 
@@ -120,14 +127,14 @@ An uploaded database is untrusted input. Flow: `internal/app/db_import.go` → `
 | Strip objects | `stripForeignObjects` | Virtual tables refused; every trigger, view and explicit index dropped; `initSchema` recreates only Sendora's own. |
 | Drop reservations | `PrepareImported` | `upload_files` and `upload_sessions` emptied (staging belongs to the old server). |
 | Migrate | `runMigrations` | Bring the copy to this version. |
-| Clear secrets | `clearImportedSecrets` | Empties `refresh_tokens`, `password_resets`, `email_verifications`, `revoked_access_tokens`, `verification_attempts`, `ip_bans`, `refresh_spent`; deletes `jwt_secret`. MFA factors stay. |
+| Clear secrets | `clearImportedSecrets` | Empties `refresh_tokens`, `password_resets`, `email_verifications`, `revoked_access_tokens`, `verification_attempts`, `ip_bans`, `refresh_spent`, `mfa_reset_requests`; deletes `jwt_secret`. MFA factors stay. |
 | Uniqueness | `PrepareImported` | Unique indexes on `shares.long_id` and `users.username`. |
 | Path containment | `rebaseImportedFiles` | Every `long_id` must pass `ValidLongID`; every `disk_path` is rewritten to `DATA_DIR/shares/<long_id>/<base name>` via `SharePath`. |
 | Newer version? | `PrepareImported` | Any table/column unknown to `referenceSchema` (this binary's schema built in a temp DB) → refused. |
 | Lock-out guard | `PrepareImported` | At least one non-guest admin required. |
 | Finalise | `PrepareImported` | WAL checkpoint, `VerifyDatabase`, chmod 0600. |
 
-Apply and recovery: `runImportSwap` stops HTTP and jobs (`importStop` from `main.go`), closes the store, `SwapImportedDatabase` (marker `import-pending`, old DB → `sendora.db.pre-import`, new file in place, fsync, clear `uploads/`), then `syscall.Exec` of itself. At the next start `OpenEncryptedRecovering` removes marker and pre-import copy if the new DB opens, otherwise restores the previous DB.
+Applying needs the administrator's local password and a fresh step-up. Apply and recovery: `runImportSwap` stops HTTP and jobs through `GracefulStop` (which writes `system_stop`), copies **this** instance's audit log into the imported file (`CarryAuditLog`; the backup's own audit log is not kept), closes the store, `SwapImportedDatabase` (marker `import-pending`, old DB → `sendora.db.pre-import`, new file in place, fsync, clear `uploads/`), then `syscall.Exec` of itself. At the next start `OpenEncryptedRecovering` removes marker and pre-import copy if the new DB opens, otherwise restores the previous DB.
 
 Uploaded files are not part of the database; the summary reports missing share folders (`ScanImportedCopy`).
 
@@ -154,6 +161,8 @@ Backups use the live key: keep the key file to restore them. Automatic pruning (
 | `backup` | `-source -destination -key-file` | `ExportDatabase(src, dst, key, key)` | Verified encrypted copy. |
 | `snapshot-plaintext` | `-source -destination` | `SnapshotPlaintext` | `VACUUM INTO` rollback copy of a **plaintext** legacy DB, digest-verified. |
 | `verify` | `-source [-key-file] [-plaintext]` | `VerifyDatabase` | Integrity checks; prints row counts of `users`, `shares`, `files`, `upload_sessions` as JSON. |
+| `verify-files` | `-source -key-file [-data-dir] [-json] [-names] [-all]` | `VerifyFilesStream` | Checks every stored share file (header, size, file ID, every chunk tag, SHA-256) and lists orphan files. Only problems are printed unless `-all`; `-json` writes JSON Lines (one object per row, then a summary). No keys, plaintext or names unless `-names`. Non-zero exit on any problem. `-data-dir` defaults to the directory of `-source`. |
+| `audit-verify` | `-source -key-file [-json]` | `VerifyAuditDatabase` | Verifies the whole audit chain offline; prints the record count and last seq, or the first broken seq and reason. Non-zero exit on a break. |
 | `mfa-reset` | `-source -key-file -user` | `ResetUserMFA` | Removes a user's factors and sessions, bumps `mfa_epoch`, clears lockout. |
 
 `-key-file` defaults to `SENDORA_DB_KEY_FILE`.

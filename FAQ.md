@@ -10,7 +10,15 @@ Short answers to common questions.
 
 **What if I lose the key?** The database, its backups and the encrypted share files cannot be read anymore. Keep copies of the key in a safe place, and keep using the same key when you restore or move an instance.
 
-**Can administrators see my shares?** No. Only the uploader can see, edit or delete a share and read its download history. Anyone with access to the server itself and the key can still read the data.
+**Can administrators see my shares?** No. Only the uploader can see, edit or delete a share and read its download history. Anyone with access to the server itself and the key can still read the data. The [audit log](Audit-Log) shows administrators and auditors when shares are created, changed or downloaded, but names them only as `share#N`.
+
+**Why must everyone sign in again after upgrading to 0.1.5?** Tokens are now signed with separate derived keys, so old tokens stop working. Accounts and shares are not affected. See [Upgrading to 0.1.5](Upgrades-and-Backups#upgrading-to-015).
+
+**Is there an audit log?** Yes, since 0.1.5: always on, tamper-evident, readable by administrators and a read-only auditor role, with export and forwarding to syslog or a webhook. See [Audit log](Audit-Log).
+
+**Can I verify the image I run?** From 0.1.5 release images are signed with cosign and carry provenance and SBOM attestations. See [Verifying release images](Security-Notes#verifying-release-images).
+
+**Is Sendora GDPR / ISO 27001 compliant?** Software alone cannot be. Sendora offers access reviews, data export and erasure, and compliance documents to help an operator; see [Compliance and privacy](Compliance-and-Privacy).
 
 **How big can uploads be?** The default limit is 2048 MB per share (`SENDORA_MAX_SHARE_SIZE`, in MB; 0 = no limit), within each user's storage quota. Uploads are chunked and resumable.
 

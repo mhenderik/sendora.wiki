@@ -15,7 +15,16 @@ Common problems and their causes.
 | Everybody is rate limited or blocked together | Behind a proxy without `SENDORA_TRUSTED_PROXIES` |
 | Locked out after enabling "external login only" | Start with `SENDORA_FORCE_LOCAL_LOGIN=true`, fix the provider, remove the variable |
 | Blocked your own address | Admin → Security → Unblock, add your network to the allowlist, or start with `SENDORA_DISABLE_IP_BANS=true` |
-| Lost two-step verification | Use a recovery code; an admin can reset it; offline: `sendora-db mfa-reset` |
+| Lost two-step verification | Use a recovery code; an admin can request a reset (the user confirms through a link mailed to their verified address); offline: `sendora-db mfa-reset` |
+| `<VARIABLE>: file permissions are too open` or `file is owned by another user` at start | Since 0.1.5 `JWT_SECRET_FILE`, the SMTP password file and provider client-secret files follow the key-file rule: owned by root or the Sendora user, mode `0400` or `0440` |
+| `JWT_SECRET` refused at start | It needs at least 32 characters with at least 8 distinct ones |
+| Everyone was signed out after upgrading to 0.1.5 | Expected: tokens are signed with new derived keys. Sign in again |
+| Administration pages answer 403 "administration is not allowed from this network address" | `admin_ip_allowlist` does not contain your address: restart with `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST=true`, fix the list, remove the variable |
+| Critical admin action asks for your password or code again | Step-up re-authentication (`admin_stepup_minutes`, default 5 minutes) |
+| Admin action refused with 503 | The audit record written before a critical action could not be stored (disk full or database read-only); check the log and `GET /api/health/ready` |
+| Asked to change your password at sign-in | It expired (`account_password_max_age_days`); choose a new one. An administrator can exempt an account under Users |
+| Chain status of the audit log shows a break | Records were changed outside Sendora; see [Audit log](Audit-Log#tamper-evidence-and-verification) and verify with `sendora-db audit-verify` |
+| Download answers 409 "integrity check failed" | A stored encrypted file was modified or replaced; check with `sendora-db verify-files` ([Encryption](Encryption#verify-it-yourself)) |
 | Gmail shows another sender | Gmail replaces From addresses that are not a verified *Send mail as* alias |
 | Entra: `AADSTS700016` application not found | Client ID is the Object ID; use the Application (client) ID |
 | Entra: redirect URI rejected | Register exactly the callback URL shown in Admin → Login providers (Web platform); Entra accepts `http://` only for `localhost` |

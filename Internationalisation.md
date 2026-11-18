@@ -149,13 +149,13 @@ Validation, implemented twice (server authoritative, browser for early feedback)
 | Placeholders | same multiset of `{name}` / `%s %d %q %v %w` | `samePlaceholders` |
 | Languages | at most 32 stored dictionaries (`MaxUILanguages`; 409 "too many languages") | `LIMITS.languages` |
 
-Values are only ever rendered as text (no `v-html`), so a translation cannot inject markup. Imports and deletions are written to the activity log with counts only (`ui_language_imported`, `ui_language_deleted`).
+Values are only ever rendered as text (no `v-html`), so a translation cannot inject markup. Imports and deletions are written to the audit log with counts only (`ui_language_imported`, `ui_language_deleted`).
 
 The browser builds complete export files itself (`buildExport()`: every known key with its current text = override → bundled → key) because built-in texts exist only in the frontend bundle. Before upload, `stripRedundant()` removes entries equal to the bundled text.
 
 ## Email templates
 
-- Events: `share_created`, `share_downloaded`, `share_expiring`, `password_reset`, `verify_email`, `reverse_invite`, `reverse_completed`, `welcome` (`MailEvents`, `internal/store/mail_defaults.go`).
+- Events: `share_created`, `share_downloaded`, `share_expiring`, `password_reset`, `verify_email`, `reverse_invite`, `reverse_completed`, `welcome`, and since 0.1.5 `admin_password_reset`, `account_email_changed_notice`, `mfa_reset_requested`, `mfa_reset_done`, `password_changed`, `mfa_factor_changed`, `recovery_codes_regenerated`, `new_signin`, `password_expiry_warning` (`MailEvents`, `internal/store/mail_defaults.go`; defaults for en/nl/de/fr/es in `mail_security_defaults.go`, `mail_account_defaults.go`, `mail_password_defaults.go`).
 - Defaults per built-in language: `MailDefaults()` in `internal/store/mail_defaults.go`; the administrator test mail text: `TestMailText()`. Upgrades add missing rows and never overwrite templates an administrator changed (`migrateMailLocalization`, tested in `internal/store/mail_defaults_test.go`).
 - Storage: settings rows `subj_<event>_<code>` and `tpl_<event>_<code>`; languages in table `mail_languages`.
 - Templates allow only simple `{{.Variable}}` actions, subject ≤ 500 bytes and one line, body ≤ 64 KiB (`validateMailTemplate` in `internal/app/mail.go`).
@@ -170,7 +170,7 @@ JSON bundle (`internal/app/mail_bundle.go`):
 
 - Export: `GET /api/email-templates/export?language=<code>`.
 - Import: `POST /api/email-templates/import` with `{ bundle, apply, overwrite }`. `apply: false` only validates and returns the bundle (preview); `apply: true` writes; replacing an existing language needs `overwrite: true` (otherwise 409).
-- All events except `welcome` are required; `welcome` is optional so files exported before that event existed still import.
+- Events in `store.OptionalMailEvents` (`welcome` and every event added since) may be missing, so files exported before those events existed still import and keep the current texts; all other events are required.
 
 ## The custom-translations folder
 

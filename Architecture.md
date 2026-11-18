@@ -11,14 +11,20 @@ See also: [Code layout](Code-Layout) · [Request flow](Request-Flow) · [Data mo
 | SPA fallback | [`internal/app/server.go`](https://github.com/mhenderik/sendora/blob/main/internal/app/server.go) → `spa` | Any non-`/api/` path serves a file from the embed or `index.html`, with the SPA Content-Security-Policy (`spaCSP`). Unknown `/api/...` paths answer JSON 404. |
 | Router | `internal/app/server.go` → `Router` | [chi v5](https://github.com/go-chi/chi). All API routes are under `/api`. |
 | Version | `main.go` → `var version = "dev"` | Set at build time with `-ldflags`. |
+| Health check | `healthcheck.go` | `sendora healthcheck` (the only argument) asks `http://127.0.0.1:$PORT/api/health` with a 2-second timeout and exits 0 or 1; the container `HEALTHCHECK` uses it instead of `wget`. |
 
 Startup order in `main`:
 
-1. `JWT_SECRET`, if set, must be ≥ 32 characters, otherwise `log.Fatal`.
-2. `store.ReadDatabaseKey(SENDORA_DB_KEY_FILE)` — exactly 32 raw bytes, restricted file permissions ([`internal/store/cipher.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/cipher.go)).
-3. `store.OpenEncryptedRecovering(DATA_DIR, key, SENDORA_DB_INITIALIZE=="true", ...)` — opens the DB, finishes or rolls back an interrupted database import, runs the schema and migrations ([`internal/store/import_swap.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/import_swap.go)).
-4. `app.New` — signing secret, configuration from the environment (`applyConfig`), IP bans, first-run setup code, crash leftovers cleanup (`internal/app/server.go` → `New`).
-5. Trusted proxies, `SENDORA_FORCE_LOCAL_LOGIN`, `RunJobs`, then `ListenAndServe` on `HOST:PORT` (default `127.0.0.1:8080`).
+1. `sendora healthcheck` → probe and exit (nothing else runs).
+2. `app.DisableCoreDumps` (Linux: `RLIMIT_CORE=0` and non-dumpable, `coredump_linux.go`).
+3. `app.CheckSecretFiles` — every `*_FILE` secret (`JWT_SECRET_FILE`, SMTP password, provider client secrets, audit webhook and metrics tokens) must be owned by root or the process user and have no group-write or world access, otherwise `log.Fatal`; `WarnPlainSecrets` logs (never the value) each secret given as a plain variable (`startup_check.go`).
+4. `JWT_SECRET`, if set, must be ≥ 32 characters with at least 8 distinct ones (`ValidateJWTSecret`, `tokens.go`), otherwise `log.Fatal`.
+5. `store.ReadDatabaseKey(SENDORA_DB_KEY_FILE)` — exactly 32 raw bytes, restricted file permissions ([`internal/store/cipher.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/cipher.go)).
+6. `store.OpenEncryptedRecovering(DATA_DIR, key, SENDORA_DB_INITIALIZE=="true", ...)` — opens the DB, finishes or rolls back an interrupted database import, runs the schema and migrations ([`internal/store/import_swap.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/import_swap.go)). `main` then wipes its copy of the key and logs `file encryption active fp=<key fingerprint> format=2 sqlcipher=<version>`.
+7. `app.New` — signing secret, configuration from the environment (`applyConfig`), IP bans, first-run setup code, crash leftovers cleanup, startup warnings (`warnSecurityConfig`) (`internal/app/server.go` → `New`).
+8. Trusted proxies, `SENDORA_FORCE_LOCAL_LOGIN`, `RunJobs` (writes `system_start` to the audit log and starts a full chain verification in the background), then `ListenAndServe` on `HOST:PORT` (default `127.0.0.1:8080`, `MaxHeaderBytes` 64 KiB).
+
+Stop: on SIGINT/SIGTERM `GracefulStop` cancels the jobs, shuts the HTTP server down (requests in flight get up to 10 seconds), waits for the maintenance loop, writes `system_stop` synchronously, sends a final chain head to the audit forwarders and only then closes the store. A confirmed database import uses the same stop before it carries the audit log over and re-execs.
 
 ## Diagram
 
@@ -31,15 +37,15 @@ Startup order in `main`:
 | sendora process                                                                     |
 |                                                                                     |
 |  net/http.Server --> chi Router                                                     |
-|                       |  Recoverer -> security -> maintenanceMode                   |
-|                       |  /api/... handlers (auth, admin groups)    spa() for the rest|
+|                       |  Recoverer -> security -> maintenanceMode -> audit          |
+|                       |  /api/... handlers (auth/auditor/admin)    spa() for the rest|
 |                       v                                                             |
 |        +-------------- app.Server ----------------+     background goroutines:      |
 |        | JWT secret, rate limits, IP bans,         |     - RunJobs: maintain() /10min|
-|        | lock stripes, mail queue, event log       |       + daily backup            |
+|        | lock stripes, mail queue, audit forwarder |       + daily backup            |
 |        +-------------------------------------------+     - RunDownloadMail worker    |
 |                       |                                  - 4 mail queue workers      |
-|                       v                                  - event log writer          |
+|                       v                                  - audit forwarding sinks    |
 |        store.Store  (database/sql, ONE connection)                                  |
 +------------------------|-----------------------------------------|------------------+
                          v                                         v
@@ -64,7 +70,7 @@ What counts as "a query" is easy to miss. These helpers all use the DB:
 |---|---|
 | `Store.Setting`, `SettingBool`, `SettingInt`, `SetSetting`, `ValidMailLanguage`, `ValidUILanguage`, `UserStorageUsage` (opens its own Tx) | `internal/store/*.go` |
 | `userByID`, `fillMFA`, `userHasFactor`, `mfaGate`, `idleLogoutMinutes`, `secureCookies`, `emailBaseURL`, `baseURL`, `localLoginEnabled`, `usernameOf` | `internal/app/*.go` |
-| `logEvent` (may refresh cached settings) | `internal/app/eventlog.go` |
+| `logEvent`, `auditWrite` (synchronous audit append; reads `audit_log_ip`) | `internal/app/audit.go` |
 
 Patterns the code uses to obey the rule:
 
@@ -78,27 +84,30 @@ Because there is only one connection, keep transactions short and never do disk 
 
 `_txlock=immediate` makes every `Begin` a `BEGIN IMMEDIATE` (write lock up front). Several handlers additionally start with a no-op write such as `UPDATE users SET id=id WHERE id=?` to make "take the write lock, then re-check" explicit (`deleteUser`, `removeShareIf`, `acceptInvite`, `createUpload`).
 
-## Sessions: stateless access tokens, rotating refresh tokens
+## Sessions: short-lived access tokens, rotating refresh tokens
 
 | Token | Lifetime | Storage | Code |
 |---|---|---|---|
-| Access token (JWT HS256, `purpose=access`) | 15 min | Browser memory, `Authorization: Bearer` | `internal/app/auth.go` → `accessTokenAt` |
+| Access token (JWT HS256, `purpose=access`, session ID `sid`) | 15 min | Browser memory, `Authorization: Bearer` | `internal/app/auth.go` → `accessTokenAt` |
 | Refresh token (64 hex chars) | rotated on every refresh; session capped at 30 days (`sessionMaxAge`) | `HttpOnly` cookie `refresh`, path `/api/auth`, `SameSite=Lax`; SHA-256 hash in `refresh_tokens` | `issueSessionSince`, `refresh` |
 | MFA token (JWT, `purpose=mfa`) | 5 min, single use | Response body between the two login steps | `internal/app/mfa.go` → `mfaToken` |
 | Share unlock token (JWT, `purpose=share`) | 2 h | `X-Share-Token` header or `?token=` | `internal/app/shares.go` → `shareToken` |
 
-Access tokens are validated without a session lookup, but each request still checks `revoked_access_tokens` (filled by logout) and compares the `credential` claim with `credentialVersion(user)` — an HMAC over ID, password hash, email, `must_change_password` and the MFA epoch (`internal/app/security.go`). Changing any of those invalidates all access tokens at once. Details: [Authentication internals](Authentication-Internals).
+Each request checks `revoked_access_tokens` (filled by logout), that the token's session (`sid`, a refresh-token family) still exists and the account is not disabled (`sessionStillValid`, `sessions.go`), and compares the `credential` claim with `credentialVersion(user)` — an HMAC over ID, password hash, email, `must_change_password` and the MFA epoch (`internal/app/security.go`). Changing any of those invalidates all access tokens at once. Details: [Authentication internals](Authentication-Internals).
 
-The signing secret is `JWT_SECRET` or, if unset, a random value stored as setting `jwt_secret` (group `secret`) — `internal/app/server.go` → `New`.
+The stored secret is `JWT_SECRET` or, if unset, a random value stored as setting `jwt_secret` (group `secret`) — `internal/app/server.go` → `New`. Since 0.1.5 it is never used directly: each token kind and the credential version sign with their own HKDF-SHA256 subkey (`Server.key(purpose)` in `tokens.go`: `access`, `mfa`, `share-unlock`, `credential-version`, `share-password-version`), so a token minted for one purpose can never verify as another.
 
 ## Background work
 
 | Worker | Started by | What |
 |---|---|---|
-| Maintenance | `RunJobs` (`internal/app/jobs.go`) | `maintain()` once at start, then every 10 minutes; daily encrypted backup and pruning when `backups_enabled`. |
+| Maintenance | `RunJobs` (`internal/app/jobs.go`) | `maintain()` once at start, then every 10 minutes; daily encrypted backup and pruning when `backups_enabled`; audit retention purge. |
+| Audit chain check | `RunJobs` | One full verification of the audit chain in the background at start (in chunks); status requests then verify only new records. |
 | Download notification outbox | `RunDownloadMail` (`internal/app/mail.go`) | One worker, wakes every second or on `downloadMailWake`; persistent queue in `download_mail_outbox`. |
 | Mail queue | `queueMail` (`internal/app/mailguard.go`) | 4 goroutines reading a 256-slot channel; full queue drops the message with a log line. |
-| Event log writer | `logEvent` (`internal/app/eventlog.go`) | One goroutine, 1024-slot channel, drops on overflow. |
+| Audit forwarding | `audit_forward.go` | One goroutine per configured destination (stdout, syslog, webhook), 10,000-record queue each, retry with backoff, chain-head heartbeat every 5 minutes. Never blocks a request. |
+
+The audit log itself is written **synchronously** in the request (`auditWrite` → `store.AuditAppend`), not by a background writer. See [Audit log](Audit-Log).
 
 All SMTP sending (queue workers, outbox, synchronous sends) shares `mailSlots` (8 concurrent). See [Mail and background jobs](Mail-and-Background-Jobs).
 
@@ -112,7 +121,7 @@ DATA_DIR/
   sendora.db.pre-import previous database during/after an import swap (removed at next good start)
   import-pending          marker while an import swap is in progress
   .verified-download-*    temporary download snapshots (removed after serving and at startup)
-  shares/<long_id>/       one folder per share; files stored as "<idx>_<name>"
+  shares/<long_id>/       one folder per share; files stored as "<idx>_<name>" (encrypted, file format v2)
   shares/.deleting-*      share folders moved aside for deletion (removed at startup)
   uploads/<session id>/   resumable upload staging: "<idx>.part"
   backups/                sendora-encrypted-*.db, sendora-preimport-*.db, sendora-plain-*.db (test fixtures),
@@ -121,7 +130,7 @@ DATA_DIR/
   backgrounds/            uploaded login backgrounds (random hex names)
 ```
 
-In memory only (lost on restart, by design): rate-limit buckets, failed-attempt counters before a ban, used MFA token IDs, WebAuthn challenges, download-mail throttle, cached settings for the event log. Persistent bans are in `ip_bans`.
+In memory only (lost on restart, by design): rate-limit buckets, failed-attempt counters before a ban, used MFA token IDs, WebAuthn challenges, download-mail throttle, step-up confirmations, the audit forwarding queues and the incremental audit verification position. Persistent bans are in `ip_bans`.
 
 The database key is **never** in `DATA_DIR`: it comes from `SENDORA_DB_KEY_FILE`. Losing it makes the database, its backups and the encrypted share files unrecoverable.
 

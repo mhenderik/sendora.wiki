@@ -28,11 +28,13 @@ Work through this list before you open DNS, the firewall or the Ingress to the i
 | 3 | First-run setup is finished, privately. `SENDORA_DB_INITIALIZE` is back to `false`; `SENDORA_SETUP_CODE` is removed. | While no account exists, whoever knows the setup code can claim the instance. `SENDORA_DB_INITIALIZE=true` lets a missing database be created silently on a wrong volume. |
 | 4 | Self-registration is **off** (`SENDORA_ALLOW_SELF_REGISTRATION=false`, the default), or restricted with `SENDORA_REGISTRATION_EMAIL_DOMAINS` and email verification on. | An open registration lets anyone create an account, use storage and send mail from your domain. See [6.1](#61-registration). |
 | 5 | Test accounts, test shares and test login providers are deleted. | Forgotten accounts with weak passwords are the easiest way in. Shares are bearer links: a test link still works until it expires. |
-| 6 | An MFA policy is chosen (at least `admins`), and every administrator has enrolled a factor and stored their recovery codes. | An administrator account controls all data, providers and settings. See [6.2](#62-multi-factor-authentication). |
+| 6 | An MFA policy is chosen (at least `admins`, or `privileged` when you have auditors), and every administrator has enrolled a factor and stored their recovery codes. New installations start at `optional`. | An administrator account controls all data, providers and settings. See [6.2](#62-multi-factor-authentication). |
 | 7 | A full backup exists (data folder **and** database), the database key has an **off-site copy**, and a restore has been tested. | Losing the key makes the database, all its backups and the encrypted share files unreadable forever. See [2.1](#21-the-database-key) and [7.2](#72-backups-and-restore-tests). |
 | 8 | The Sendora port is not reachable from the internet except through the proxy. | The proxy is where TLS, body limits, access logs and extra rate limits live. See [3.4](#34-do-not-expose-the-sendora-port-directly). |
 | 9 | Admin → Security shows **your real address** as "your address", not the proxy's. | Quick proof that item 2 works. |
 | 10 | SMTP and login providers have been tested with real accounts, including a failure case (wrong password, disabled user). | Automated tests do not prove that your mail server or identity provider is configured correctly. |
+| 11 | The [audit log](Audit-Log) is forwarded off the host (standard output to your log collector, syslog or a webhook), and you have checked the chain once with `sendora-db audit-verify`. | A copy outside the server survives an attacker who controls it. See [6.9](#69-audit-log). |
+| 12 | The image you run is verified (cosign signature, provenance) and pinned by digest. | Proves it was built by the project's release workflow. See [4.4](#44-verify-the-image-signature-provenance-and-sbom). |
 
 ---
 
@@ -43,10 +45,11 @@ Sendora has these secrets:
 | Secret | How Sendora reads it | Recoverable if lost? |
 |---|---|---|
 | Database key | File named by `SENDORA_DB_KEY_FILE` (required) | **No.** The database, every database backup and the encrypted share files become unreadable. |
-| Session signing secret | Generated and stored in the encrypted database, or `JWT_SECRET` (environment variable) | Yes, but everyone is signed out. |
+| Session signing secret | Generated and stored in the encrypted database, or `JWT_SECRET` / `JWT_SECRET_FILE` | Yes, but everyone is signed out. |
 | SMTP password | `SENDORA_SMTP_PASSWORD_FILE` (or `SENDORA_SMTP_PASS_FILE`), or the admin screen | Yes, set a new one. |
 | Login provider client secrets | `SENDORA_PROVIDER_<ID>_CLIENT_SECRET_FILE`, or the admin screen | Yes, rotate at the provider. |
-| First-run setup code | Generated and printed in the log, or `SENDORA_SETUP_CODE` | Only relevant until the first account exists. |
+| First-run setup code | Generated and printed in the log, or `SENDORA_SETUP_CODE` (at least 16 characters; a repeated character or sequential run is ignored) | Only relevant until the first account exists. |
+| Audit webhook token, metrics token | `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`, `SENDORA_METRICS_TOKEN_FILE` (optional) | Yes, set a new one. |
 
 ### 2.1 The database key
 
@@ -101,8 +104,9 @@ By default Sendora generates a random signing secret on first start and stores i
 
 Set `JWT_SECRET` only if you need to control it (for example to sign everybody out by changing it). Rules:
 
-- At least **32 characters**, otherwise Sendora refuses to start. Use a random value: `openssl rand -hex 32`.
-- It is read only from the **environment variable** `JWT_SECRET`; there is **no `JWT_SECRET_FILE`**. In Kubernetes use `valueFrom.secretKeyRef`, never a ConfigMap. In Compose keep it in a protected `.env` file (`chmod 600`).
+- At least **32 characters with at least 8 distinct ones**, otherwise Sendora refuses to start. Use a random value: `openssl rand -hex 32`.
+- Prefer `JWT_SECRET_FILE` pointing to a mounted secret file (same permission rule as the key, see [2.3](#23-smtp-and-provider-secrets-through-_file)). A plain `JWT_SECRET` environment variable works but is logged as a warning at start (never the value); in Kubernetes then use `valueFrom.secretKeyRef`, never a ConfigMap.
+- Since 0.1.5 access, second-step and share-unlock tokens are signed with separate keys derived from this secret (HKDF-SHA256), not with the secret itself.
 - An external `JWT_SECRET` is **not** in database backups; back it up separately.
 - Changing it invalidates every session and sign-in token: everyone must sign in again. Accounts are not affected.
 
@@ -126,6 +130,8 @@ Every setting variable accepts a `_FILE` suffix that names a file holding the va
 | Provider client secret | `SENDORA_PROVIDER_<ID>_CLIENT_SECRET_FILE`, for example `SENDORA_PROVIDER_ENTRA_CLIENT_SECRET_FILE` |
 
 A `_FILE` variable that points to a missing or unreadable file **stops the server**, so create the secret first.
+
+**Permissions (since 0.1.5).** `JWT_SECRET_FILE`, the SMTP password file and provider client-secret files follow the rule of the database key: owned by root or the Sendora user, no group-write and no access for others (`0400` or `0440`). Otherwise Sendora refuses to start. A secret given as a plain environment variable is accepted but logged as a warning (never the value).
 
 **Compose:**
 
@@ -321,7 +327,9 @@ Why: a direct connection bypasses the proxy's TLS, body limits, access logs and 
 
 ### 3.5 Restrict administrator access by network (optional)
 
-Sendora has no built-in "administrators only from this network" setting. If your administrators work from known networks, you can restrict the administrator API at the proxy, as an extra layer on top of the administrator's password and MFA.
+**Built in (since 0.1.5).** `admin_ip_allowlist` (Admin → Security, or `SENDORA_ADMIN_IP_ALLOWLIST`) limits the administration routes and the audit log to client addresses in the list: one IP address or CIDR range per line, empty means no restriction. The client address is determined as everywhere else, so set `SENDORA_TRUSTED_PROXIES` first ([3.2](#32-set-sendora_trusted_proxies)). Refused requests get `403` and an `access_denied` record in the [audit log](Audit-Log). A list that does not contain your own current address cannot be saved. If you lock yourself out (for example after the office address changed), restart with `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST=true`, fix the list and remove the variable again.
+
+**At the proxy (extra layer).** If your administrators work from known networks, you can also restrict the administrator API at the proxy, on top of the built-in list, the administrator's password and MFA.
 
 Do it by source address on the **same** host name. A separate internal host name for administration does not work well: `APP_URL` names one origin, and the cross-origin check refuses unsafe requests whose `Origin` differs from it.
 
@@ -329,7 +337,7 @@ The administrator-only endpoints are mixed with user endpoints under `/api/`. No
 
 ```nginx
 # Administrator-only API, reachable only from the office network (192.0.2.0/24)
-location ~ ^/api/(settings|users(?!/me)|auth-providers|backups|ip-bans|logs|stats|themes|backgrounds|ui-languages|email-templates|email-languages)(/|$) {
+location ~ ^/api/(settings|users(?!/me)|auth-providers|backups|ip-bans|logs|audit|access-review|stats|themes|backgrounds|ui-languages|email-templates|email-languages)(/|$) {
     allow 192.0.2.0/24;
     deny  all;
     proxy_pass http://127.0.0.1:8080;
@@ -350,11 +358,12 @@ The official image is already built for a locked-down runtime:
 - It runs as **UID/GID 10001** (`USER 10001:10001`), never as root.
 - It needs only `/data` (writable volume) and `/tmp` writable; the root filesystem can be read-only.
 - It needs **no Linux capabilities**.
-- It contains a `HEALTHCHECK` against `/api/health`.
+- It contains a `HEALTHCHECK` (`sendora healthcheck`, against `/api/health`); no `wget` or shell tools are needed for it.
+- Since 0.1.5 it is based on Debian 13 "trixie" slim with base images pinned by digest, contains **no setuid or setgid programs** and no `sqlcipher` shell, and carries OCI labels (`org.opencontainers.image.version`, `revision`, `source`, ...).
 
 ### 4.1 Compose
 
-The shipped `deploy/compose/docker-compose.yml` already sets `read_only`, a `tmpfs` for `/tmp`, `no-new-privileges` and `cap_drop: ALL`. A complete hardened service, with resource limits added:
+The shipped `deploy/compose/docker-compose.yml` already sets `read_only`, a `tmpfs` for `/tmp`, `no-new-privileges`, `cap_drop: ALL` and (since 0.1.5) resource limits (`mem_limit: 1g`, `cpus: 2`, `pids_limit: 200`). The Caddy service of the HTTPS override is pinned by digest and runs the same way, with only `NET_BIND_SERVICE` added. A complete hardened service:
 
 ```yaml
 services:
@@ -449,35 +458,43 @@ docker run -d --name sendora \
 
 - The release workflow also publishes a `MAJOR.MINOR` tag that moves with patch releases. Pin the full version or digest in production.
 
-### 4.4 Verify the image (provenance and SBOM)
+### 4.4 Verify the image (signature, provenance and SBOM)
 
-The [release workflow](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml) builds the image on GitHub Actions for `linux/amd64` and `linux/arm64` from the version tag, and attaches BuildKit **provenance** and **SBOM** attestations to the image (`provenance: true`, `sbom: true`). Inspect them:
+Since 0.1.5 the [release workflow](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml) builds the image natively for `linux/amd64` and `linux/arm64` (no emulation), only after the full test suite passed for that tag, signs it **keylessly with [cosign](https://docs.sigstore.dev/)** and publishes GitHub **build-provenance** and **SBOM (SPDX)** attestations. A manual release never overwrites a published version. Verify by digest; take the digest of a version from the package page or with `docker buildx imagetools inspect ghcr.io/mhenderik/sendora:X.Y.Z`.
+
+Signature (cosign 3 or newer):
 
 ```sh
-# Build provenance: which repository, commit and workflow built the image
-docker buildx imagetools inspect ghcr.io/mhenderik/sendora:X.Y.Z \
-  --format '{{ json .Provenance }}'
-
-# Software bill of materials (packages in the image)
-docker buildx imagetools inspect ghcr.io/mhenderik/sendora:X.Y.Z \
-  --format '{{ json .SBOM }}'
+cosign verify ghcr.io/mhenderik/sendora@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/mhenderik/sendora/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Use the SBOM with a vulnerability scanner (for example Trivy or Grype) to check the image before you upgrade.
+Build provenance and SBOM attestations (GitHub CLI):
 
-Be aware of what this does **not** give you: the images are **not signed** (no cosign or GitHub artifact attestation signature), so these attestations show what the build recorded but are not a cryptographic proof of origin beyond your trust in the registry. If you need that, build the image yourself from a reviewed tag (see [Installation From Source](Installation-From-Source)) and sign it in your own pipeline.
+```sh
+gh attestation verify oci://ghcr.io/mhenderik/sendora:X.Y.Z -R mhenderik/sendora
+gh attestation verify oci://ghcr.io/mhenderik/sendora:X.Y.Z -R mhenderik/sendora \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+A successful check proves that the image was built from this repository's release workflow for a version tag; it says nothing about whether the code is free of vulnerabilities. Pin the verified digest afterwards ([4.3](#43-pin-image-versions-and-digests); in Kubernetes `image: ghcr.io/mhenderik/sendora:X.Y.Z@sha256:<digest>`). Use the SBOM with a vulnerability scanner (for example Trivy or Grype) before you upgrade; the project itself runs govulncheck, npm audit, CodeQL and a weekly Trivy scan of the image.
+
+Images up to and including 0.1.4 were published before signing was introduced and have **no signature or GitHub attestations**. For those, or if you need your own chain of trust, build the image yourself from a reviewed tag (see [Installation From Source](Installation-From-Source)) and sign it in your own pipeline. Policy engines such as Kyverno or Sigstore policy-controller can enforce the signature at admission time with the identity and issuer above.
 
 ---
 
 ## 5. Kubernetes hardening
 
-Start from the example [deploy/kubernetes.yaml](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml); it already contains most of what follows. Full installation steps: [Kubernetes Deployment](Kubernetes-Deployment).
+Start from the example [deploy/kubernetes.yaml](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml); it already contains most of what follows. Since 0.1.5 it creates the `sendora` namespace with Pod Security "restricted" enforced, a dedicated `sendora` ServiceAccount with `automountServiceAccountToken: false`, and default-deny NetworkPolicies. Full installation steps: [Kubernetes Deployment](Kubernetes-Deployment).
 
 ### 5.1 Pod and container `securityContext`
 
 ```yaml
 spec:
+  serviceAccountName: sendora               # own account, no roles bound
   automountServiceAccountToken: false        # Sendora never talks to the Kubernetes API
+  enableServiceLinks: false
   terminationGracePeriodSeconds: 60
   securityContext:
     runAsNonRoot: true
@@ -520,7 +537,7 @@ Why: `automountServiceAccountToken: false` removes the API token an attacker cou
 
 ### 5.2 Pod Security "restricted"
 
-The example Deployment (without the commented init container) meets the **restricted** Pod Security Standard. Enforce it on the namespace:
+The example Deployment (without the commented init container) meets the **restricted** Pod Security Standard, and since 0.1.5 the manifest's `Namespace` object already carries the `enforce`, `audit` and `warn` labels for `restricted`. For a namespace you create yourself, label it:
 
 ```sh
 kubectl label namespace sendora \
@@ -539,6 +556,8 @@ kubectl label namespace sendora \
 ### 5.3 NetworkPolicy
 
 Start with a default deny, then allow only what Sendora needs. NetworkPolicies need a CNI plugin that enforces them (Calico, Cilium and most managed offerings do).
+
+Since 0.1.5 `deploy/kubernetes.yaml` ships this: a `default-deny` policy for the namespace and a `sendora` policy that allows ingress on port 8080 only from the namespace of your ingress controller, and egress only to cluster DNS, HTTPS (443) and SMTP (587, 465) to any address except link-local `169.254.0.0/16`. **Replace the placeholder** `kubernetes.io/metadata.name: ingress-controller-namespace` with your controller's or gateway's namespace before applying, or all traffic to Sendora is blocked. Narrow the HTTPS and SMTP rules as below, or remove them when you use no login provider or no mail. The examples below show a stricter variant.
 
 **Ingress: only from the Ingress controller.** This also makes it safe to put the controller's pod network in `SENDORA_TRUSTED_PROXIES`, because no other pod can reach Sendora and forge `X-Forwarded-For`.
 
@@ -618,8 +637,8 @@ spec:
 
 Notes:
 
-- Sendora contacts the identity provider from the server (discovery, token exchange, signing keys) for OIDC, Entra, Google and GitHub logins. Large providers such as Microsoft Entra ID use many, changing IP ranges, which plain NetworkPolicy (IP-based) handles poorly. Options: a CNI with **FQDN policies** (Cilium `toFQDNs`, Calico DNS policies) allowing for example `login.microsoftonline.com`, or an **egress HTTP proxy**. Provider requests use Go's default HTTP client, which honours `HTTPS_PROXY` and `NO_PROXY`; SMTP does not use the proxy.
-- Outgoing OpenID Connect requests are not restricted by Sendora itself (only administrators can configure providers). An egress policy is your defence if an administrator account is misused to point a provider at an internal address.
+- Sendora contacts the identity provider from the server (discovery, token exchange, signing keys) for OIDC, Entra, Google and GitHub logins. Large providers such as Microsoft Entra ID use many, changing IP ranges, which plain NetworkPolicy (IP-based) handles poorly. Options: a CNI with **FQDN policies** (Cilium `toFQDNs`, Calico DNS policies) allowing for example `login.microsoftonline.com`, or an **egress HTTP proxy**. Since 0.1.5 provider requests **no longer use `HTTP_PROXY`/`HTTPS_PROXY`**, so an egress proxy must be transparent; SMTP does not use a proxy either.
+- Since 0.1.5 outgoing OpenID Connect requests time out after 5 seconds, follow at most 3 redirects and refuse loopback, link-local and cloud-metadata addresses after DNS resolution. Private (RFC 1918) networks stay reachable on purpose, so an egress policy is still your defence if an administrator account is misused to point a provider at an internal address.
 - Without login providers and SMTP, egress can be DNS only (or nothing at all).
 
 ### 5.4 Resources, replicas and disruptions
@@ -637,9 +656,11 @@ spec:
             requests:
               cpu: 250m
               memory: 256Mi
+              ephemeral-storage: 256Mi
             limits:
               cpu: "2"
               memory: 1Gi
+              ephemeral-storage: 2Gi     # the 1Gi /tmp emptyDir plus container logs
 ```
 
 - **Exactly one replica, `Recreate` strategy.** Sendora uses SQLite and process-local jobs, locks and rate-limit counters. Two pods on the same data would corrupt state; `RollingUpdate` would briefly run two. Never add a HorizontalPodAutoscaler.
@@ -663,7 +684,7 @@ resources:
       - identity: {}
 ```
 
-**RBAC.** Sendora needs no Kubernetes API permissions; use a dedicated ServiceAccount with no roles bound, and `automountServiceAccountToken: false`. The bigger risk is people:
+**RBAC.** Sendora needs no Kubernetes API permissions; the example manifest uses its own `sendora` ServiceAccount with no roles bound and `automountServiceAccountToken: false`. The bigger risk is people:
 
 - `get`/`list` on **Secrets** in the namespace reveals the database key.
 - `pods/exec`, `pods/attach` and `pods/portforward` give a shell or a direct connection that bypasses the Ingress and NetworkPolicies.
@@ -699,14 +720,21 @@ Keep the off-cluster copy of the database key outside the cluster's reach entire
 
 Every setting below can be changed in **Admin → Settings** or pinned with an environment variable `SENDORA_<SETTING>` (ConfigMap or `sendora.env`). A pinned setting wins at every start and is **read-only** in the admin screen, which is itself a hardening measure: a stolen administrator session cannot quietly switch it off. Full list: [Configuration](Configuration).
 
+Since 0.1.5 the security-related settings (two-step verification, account password policy, sessions, audit log, administrator network) are on the **Admin → Security** tab. Changing them needs a recent re-authentication (step-up, see [6.5](#65-idle-sign-out-session-limits-and-step-up)), and every change is written to the [audit log](Audit-Log) with the old and new value.
+
 > **Caution with pinning.** Values from the environment skip the admin screen's safety checks. The screen refuses to enforce MFA before the acting administrator has a factor, and refuses to turn off local login before an administrator is linked to an external provider. `SENDORA_MFA_POLICY` and `SENDORA_LOCAL_LOGIN_ENABLED` do **not** check this. Set them in the screen first, confirm you can still sign in, and only then pin them.
 
 A good baseline for an internal company instance:
 
 ```sh
 SENDORA_ALLOW_SELF_REGISTRATION=false
-SENDORA_MFA_POLICY=admins
+SENDORA_MFA_POLICY=privileged          # administrators and auditors; "all" for sensitive data
 SENDORA_ACCOUNT_PASSWORD_MIN_LENGTH=12
+SENDORA_ACCOUNT_PASSWORD_HISTORY=5
+SENDORA_PASSWORD_BREACH_CHECK_ONLINE=true   # optional, Have I Been Pwned range check
+SENDORA_ADMIN_STEPUP_MINUTES=5
+SENDORA_ADMIN_IDLE_LOGOUT_MINUTES=15
+SENDORA_NOTIFY_NEW_SIGNIN=true
 SENDORA_IDLE_LOGOUT_MINUTES=60
 SENDORA_IP_BAN_ENABLED=true
 SENDORA_IP_BAN_ALLOWLIST=192.0.2.0/24
@@ -714,8 +742,8 @@ SENDORA_SHARE_PASSWORD_MIN_LENGTH=10
 SENDORA_MAX_EXPIRY_TIME=30
 SENDORA_MAX_SHARE_SIZE=2048
 SENDORA_DEFAULT_STORAGE_QUOTA_BYTES=10000000000
-SENDORA_LOGGING_ENABLED=true
-SENDORA_LOG_RETENTION_HOURS=24
+SENDORA_AUDIT_RETENTION_DAYS=365
+SENDORA_AUDIT_FORWARD_STDOUT=true      # or SENDORA_AUDIT_FORWARD_SYSLOG / _WEBHOOK_URL
 # SENDORA_ALLOW_REVERSE_SHARES=false   # if nobody uses upload invitations
 ```
 
@@ -733,20 +761,28 @@ Accounts created by public registration that never confirm their address are rem
 
 | Setting | Values | Notes |
 |---|---|---|
-| `mfa_policy` | `off` (default), `optional`, `admins`, `all` | `admins` at least; `all` for sensitive data. A corrupt value fails closed to `all`. |
+| `mfa_policy` | `optional` on new installations (existing installations keep their stored value); also `off`, `admins`, `privileged`, `all` | `off`: no enrolment and no reminder at all. `optional`: nobody is forced, everyone can set it up. `admins`: required for administrators. `privileged`: required for administrators **and** auditors. `all`: required for every local account. Use `admins` or `privileged` at least; `all` for sensitive data. A corrupt value fails closed to `all`. |
+| `mfa_reminder_days` | `1` (`0` = at the next sign-in) | Local-password accounts without a second factor get a "Two-step verification is not set up yet" dialog (*Set up now* / *Remind me later*); a dismissed reminder returns after this many days. Not shown with `off`, to provider accounts or to guests. |
 | `mfa_totp_enabled` | `true` | Authenticator apps (TOTP). |
 | `mfa_webauthn_enabled` | `true` | Passkeys and security keys; need an `https://` `APP_URL` with a domain name. Stronger than TOTP against phishing. |
 
-Safe order: `off` → `optional` → every administrator enrols and stores the 10 recovery codes → `admins` or `all`. Per user an administrator can set `required` (force even under `optional`) or `exempt` (for example a service account; setting it is logged). MFA covers **local accounts** only; guests and external-login-only accounts rely on the provider's MFA and Conditional Access. Passkeys have been tested against a software authenticator, not every real device: try yours before making MFA mandatory, and keep a recovery code.
+Safe order: `optional` → every administrator (and auditor) enrols and stores the 10 recovery codes → `admins`, `privileged` or `all`. A required policy applies only to local accounts. Users get an email when a factor is added or removed or recovery codes are regenerated. Resetting another user's MFA is a two-step flow since 0.1.5: the administrator's request mails a 24-hour confirmation link to the user's verified address, and the factors are removed only when the user confirms (without a verified address use `sendora-db mfa-reset`). Per user an administrator can set `required` (force even under `optional`) or `exempt` (for example a service account; setting it is logged). MFA covers **local accounts** only; guests and external-login-only accounts rely on the provider's MFA and Conditional Access. Passkeys have been tested against a software authenticator, not every real device: try yours before making MFA mandatory, and keep a recovery code.
 
 ### 6.3 Password policy
 
 | Setting | Default | Recommendation |
 |---|---|---|
-| `account_password_min_length` | `8` (1 to 72) | 12 or more. Length beats composition rules. |
+| `account_password_min_length` | `8` (8 to 72; a stored lower value is raised to 8) | 12 or more. Length beats composition rules. |
 | `account_password_require_upper` / `_lower` / `_digit` / `_symbol` | `false` | Optional. |
+| `password_breach_check_online` | `false` | Turn on if the server may reach `api.pwnedpasswords.com`: new passwords are checked against Have I Been Pwned with k-anonymity (only the first 5 hex characters of the SHA-1 hash leave the server; 3-second timeout; if the service cannot be reached the password is accepted and a warning is logged). |
+| `account_password_max_age_days` | `365` on new installations, `0` on installations upgraded with existing accounts (0 to 365, `0` = never) | Local passwords older than this must be changed. Keep 365 or use 0 together with screening and MFA (NIST SP 800-63B prefers those over frequent rotation). |
+| `account_password_history` | `5` (0 to 24, `0` = no check) | A new password may not equal the current one or the last N (stored as bcrypt hashes only). |
 
-The policy applies wherever a local password is set (setup, registration, reset, profile, admin-created users). Existing passwords keep working until they are next changed; sign-in never checks the policy. Passwords are limited to 72 bytes (bcrypt).
+The policy applies wherever a local password is set (setup, registration, reset, profile, admin-created users). Since 0.1.5 every new account password is also **screened**: it is refused when it is on the embedded list of common passwords, contains the username, the local part of the email address or the application name, or is a simple repetition or sequence. Existing passwords keep working until they are next changed or expire; sign-in never checks the composition policy. Passwords are limited to 72 bytes (bcrypt, cost 12 for new hashes; older hashes are upgraded at the next sign-in).
+
+**Maximum age.** An expired local password must be changed before anything else: at the next sign-in, or, for a session that is already running, within one access-token lifetime, which ends the running session so the user signs in again and then chooses a new password. A banner warns from 14 days before expiry, and one email (`password_expiry_warning`) is sent 7 days before (verified address, SMTP and a public URL needed). Guests, provider-only accounts and users an administrator marks *Exempt from password rotation* under Users are not affected (the exemption is audited). The access review shows each account's password age and expiry date. More: [Accounts and authentication](Accounts-and-Authentication).
+
+**Administrators cannot set another user's password** (since 0.1.5): use *Send password reset link*, which mails a one-time link to the user's verified address.
 
 ### 6.4 Lockout and address blocking
 
@@ -767,11 +803,17 @@ Two independent protections:
 
 Account lockout is a deliberate trade-off: anyone who knows a username can lock that account's password sign-in for 15 minutes. External-provider logins and existing sessions are not affected.
 
-### 6.5 Idle sign-out and session limits
+### 6.5 Idle sign-out, session limits and step-up
 
 | Setting | Default | Notes |
 |---|---|---|
 | `idle_logout_minutes` | `60` (0 to 10080, `0` = never) | Do not use `0` in production. |
+| `admin_idle_logout_minutes` | `15` (`0` = same as `idle_logout_minutes`) | Administrators get the stricter of the two. |
+| `admin_stepup_minutes` | `5` (1 to 60) | Critical administrator actions (deleting or erasing users, administrator/auditor role changes, sign-in providers, security settings, backup download/delete/restore, MFA reset requests) need a sign-in or confirmation not older than this: the second factor if enrolled, otherwise the password; provider-only administrators without a factor sign in at the provider again. |
+| `provider_session_max_hours` | `24` (1 to 720) | Sessions started through a sign-in provider (and every session of an account without a local password) must sign in at the provider again after this many hours, so an account disabled at the identity provider loses access here as well. |
+| `notify_new_signin` | `true` | Email on a sign-in from a browser family and network not seen for the account in 30 days (only keyed hashes are stored). |
+
+Users see and end their own sessions under Profile → *Your sessions* (also "Sign out all other sessions"); administrators can sign a user out everywhere. Signing a session out ends its access tokens immediately. A disabled account cannot sign in at all, its sessions end at once and its share links answer like expired shares; nothing is deleted.
 
 Fixed session limits (not configurable): access tokens live 15 minutes; a session lasts at most **30 days** after sign-in; refresh tokens are single use, and reuse of an old one more than 60 seconds later signs out **all** sessions of that account. Server side, a refresh token older than the idle limit plus 20 minutes is rejected. Guest sessions are exempt from the idle limit. Running uploads and downloads keep the session alive.
 
@@ -798,14 +840,29 @@ Share and invitation links (and their QR codes) are bearer capabilities: whoever
 
 Built in and not configurable: a signed-in user may send notification and invitation emails to at most **100 recipients per hour**, the whole instance to **500 per hour**; download notifications are limited to one per share per minute; mail goes through a bounded queue. Changing the SMTP server, port, user or TLS mode requires typing the SMTP password again, so a hijacked admin session cannot redirect it. Use `SENDORA_SMTP_TLS=starttls` or `tls`, not `none`, unless the relay is local.
 
-### 6.9 Activity log
+### 6.9 Audit log
+
+Since 0.1.5 the audit log is **always on** and tamper-evident: every record is chained to the previous one with an HMAC-SHA256 keyed from the database key, so editing, deleting, inserting or reordering a record is detected at a definite sequence number. Details: [Audit log](Audit-Log).
 
 | Setting | Default | Notes |
 |---|---|---|
-| `logging_enabled` | **`false`** | Turn it on to have any audit trail. Turning it off **deletes** all stored entries. |
-| `log_retention_hours` | `24` (1 to 24, hard maximum 24) | Export regularly (Admin → activity log, CSV) if you need longer history. |
+| `audit_retention_days` | `90` (90 to 365) | Lower values are refused and a stored value below 90 is raised, so evidence cannot be wiped by lowering the retention. Use 365 if your policy asks for a year. |
+| `audit_log_ip` | `false` | Store the client address in records (and the recipient address of downloads). Turn on if you need addresses for investigations and your privacy policy allows it. |
+| `audit_forward_stdout` | `false` | One JSON line per record on standard output, for the container log collector. |
+| `audit_forward_syslog`, `audit_forward_syslog_tls` | empty, `true` | `host:port`; RFC 5424 over TCP, TLS with certificate verification by default. |
+| `audit_forward_webhook_url` | empty | HTTPS `POST` of JSON batches; bearer token from the file named by `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`. Never put credentials in the URL. |
 
-See [7.4](#74-what-the-activity-log-records-and-what-it-does-not) for what it contains.
+**Forward the log off the host.** A copy outside the server survives an attacker who controls it. Every forwarded record carries `seq`, `prev_hash` and `hash`, and every five minutes (and at start and stop) a chain-head heartbeat `{"sendora_audit_chain_head":{...}}` reports the current end of the chain: a head that moves backwards, or missing records below it, means the local log was changed or truncated. Delivery never blocks Sendora; per-destination status is shown under Admin → Security → Logging and in `GET /api/audit/status`.
+
+**Who can read it.** Administrators and the read-only **auditor** role read the same log (Admin → Audit log), with CSV or JSON Lines export including the chain hashes. Every export is itself recorded before it is served; if that record cannot be written, the export is refused. Shares appear only as `share#N`, never with name, link ID or file name.
+
+**Verify offline** (also after restoring a backup):
+
+```sh
+sendora-db audit-verify -source /data/sendora.db -key-file /run/secrets/sendora_db_key   # add -json for machine output
+```
+
+It exits non-zero on a break. Critical administrator actions write an `attempted` record before they run and are refused with 503 when that record cannot be stored.
 
 ### 6.10 Reverse shares (upload invitations)
 
@@ -823,6 +880,10 @@ Before you switch:
 
 **Recovery** when the provider fails or is misconfigured: start Sendora with `SENDORA_FORCE_LOCAL_LOGIN=true`. Local sign-in is active again without changing the stored setting, and a warning is logged at every start. Fix the provider, then **remove the variable** and restart. An account needs a local password for this to help, so keep one break-glass administrator with a strong local password and MFA, stored securely.
 
+### 6.12 Privacy, terms and personal data
+
+`privacy_url` and `terms_url` (https) add links to the footer, the sign-in page and public share pages. With `terms_acceptance_required=true` and a `terms_version`, every signed-in account accepts the current version once (`terms_accepted` in the audit log); changing the version asks everyone again. Users can download their data and delete their own account; administrators can erase an account under Users. See [Compliance and privacy](Compliance-and-Privacy).
+
 ---
 
 ## 7. Operations
@@ -833,8 +894,10 @@ Only the latest release receives security fixes. For each update:
 
 1. Read the [changelog](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md).
 2. Make a full backup ([7.2](#72-backups-and-restore-tests)).
-3. Change the pinned version (and digest), check the SBOM if you scan images, pull and restart.
+3. Change the pinned version (and digest), verify the signature ([4.4](#44-verify-the-image-signature-provenance-and-sbom)), check the SBOM if you scan images, pull and restart.
 4. Watch the log. Migrations run at start and only add tables and columns; going back means restoring the backup.
+
+**Upgrading to 0.1.5** signs everyone out once (tokens are now signed with derived keys), and its new defaults (`mfa_policy` `optional`, password maximum age 365 days) apply only to new installations; an upgraded installation keeps its stored values and starts with password maximum age 0. The old `logging_enabled` / `log_retention_hours` settings and their variables are ignored and the old 24-hour event log is dropped: remove them from your ConfigMap or `sendora.env`.
 
 Subscribe to the repository's releases and security advisories on GitHub. Keep the host, container runtime, proxy and Kubernetes up to date as well. Details: [Upgrades and Backups](Upgrades-and-Backups).
 
@@ -856,22 +919,20 @@ Subscribe to the repository's releases and security advisories on GitHub. Keep t
 
 ### 7.3 Monitoring
 
-- **Health endpoint**: `GET /api/health` returns `{"status":"ok"}` when the HTTP server is running. It does **not** check the database, free disk space, SMTP or the HTTPS route. Monitor the public URL end to end as well, and alert on disk usage of the data volume.
+- **Health endpoint**: `GET /api/health` returns `{"status":"ok"}` when the HTTP server is running (liveness; used by `sendora healthcheck`). It does **not** check the database, free disk space, SMTP or the HTTPS route.
+- **Readiness** (since 0.1.5): `GET /api/health/ready` (no authentication) answers `200` or `503` with checks for the database, the last audit write, free disk (256 MiB), backup age (48 hours while backups are on) and the audit chain. Use it as the Kubernetes readiness probe and in external monitoring. Monitor the public URL end to end as well, and alert on disk usage of the data volume.
+- **Metrics** (optional): `GET /api/metrics` serves Prometheus counters and gauges (sign-ins, MFA failures, audit write and forwarding failures, decrypt failures, address blocks, transfers) when `SENDORA_METRICS_TOKEN_FILE` names a token file; scrapers send `Authorization: Bearer <token>`. Without the file the endpoint answers 404. Alert on `sendora_audit_write_failures_total` and `sendora_audit_forward_dropped_total`.
 - **Server log** (stdout): startup errors, configuration errors (naming the variable), warnings such as `SENDORA_FORCE_LOCAL_LOGIN=true is set` or `local login is disabled`, and the setup code before first setup. Alert on restarts and on these warnings. Sendora writes **no per-request access log**; use the proxy's logs for that.
 - **Proxy logs**: watch for bursts of HTTP 429 (rate limits and address blocks) and 401/403 on `/api/auth/` routes.
-- **Admin → Security**: review blocked addresses from time to time.
+- **Admin → Security**: review blocked addresses and the audit forwarding status from time to time.
+- **Access review** (Admin → Access review, also for auditors): review accounts, roles, two-step status, last sign-in and password age periodically (for example quarterly) and export the result as evidence.
 - **Certificates**: monitor certificate expiry if your proxy does not renew automatically.
 
-### 7.4 What the activity log records, and what it does not
+### 7.4 What the audit log records, and what it does not
 
-When `logging_enabled` is on, Sendora records security, administrative and sharing events with the acting user, for example:
+Sendora records sign-ins and failures, two-step and session events, account changes (created, disabled, erased, roles, password changed or reset, MFA reset requested and confirmed), every settings change with old and new value (secret values are never written), backups and imports, audit and access-review exports, address blocks, share and invitation events, decrypt failures and system events (start, stop, automatic backups and clean-up). Critical administrator actions get an `attempted` record first. A middleware records every other mutating request (`api_mutation`) and every refusal of a signed-in user (`access_denied`); unauthenticated requests are not recorded, so the log cannot be flooded from the internet.
 
-- sign-ins: `login_ok`, `login_failed`, `login_lockout`, `mfa_login_ok`, `mfa_failed`, `session_reuse_detected`;
-- MFA and accounts: `mfa_enrolled`, `mfa_removed`, `mfa_reset`, `mfa_policy_changed`, `user_created`, `user_updated`, `user_deleted`, `user_force_reset`, `user_unlocked`;
-- administration: `settings_changed` (which keys, not the values), `backup_created`, `backup_deleted`, `db_import_prepared`, `db_import_applied`, `logs_exported`, `ip_banned`, `ip_unbanned`;
-- shares and invitations: `share_created`, `share_files_added`, `share_file_removed`, `download_started`, `share_preview`, `invite_created`, `invite_accepted`, `invite_revoked`.
-
-It **never** records IP addresses, passwords, codes, tokens, typed usernames of failed attempts or setting values. It is **best-effort and asynchronous**: a crash can lose the newest entries. It keeps at most 24 hours (and at most 50,000 rows), and switching it off deletes it. It does not replace external audit logging: export it, and combine it with the proxy's access logs (which do contain addresses) if you need to investigate incidents.
+It **never** records passwords, codes, tokens, secret setting values, share names, link IDs, file names or file contents, and stores client addresses only with `audit_log_ip` on. Records are written synchronously; a failed write is retried once, reported on stderr and counted. The complete list of actions is in [docs/compliance/AUDIT-EVENTS.md](https://github.com/mhenderik/sendora/blob/main/docs/compliance/AUDIT-EVENTS.md); see also [Audit log](Audit-Log) and [Compliance and privacy](Compliance-and-Privacy). Combine it with the proxy's access logs if you need request-level detail.
 
 ### 7.5 Incident response
 
@@ -879,10 +940,12 @@ It **never** records IP addresses, passwords, codes, tokens, typed usernames of 
 |---|---|
 | Legitimate users or you are blocked | Admin → Security → **Unblock**. If you cannot reach it: start with `SENDORA_DISABLE_IP_BANS=true`, unblock, remove the variable. Add your network to the allowlist. |
 | Account locked after failed passwords | Admin → Users → **unlock login**. |
-| User lost their authenticator | Use a recovery code; otherwise Admin → Users → **reset MFA** (removes all factors and signs out all sessions). |
+| User lost their authenticator | Use a recovery code; otherwise Admin → Users → **reset MFA**: the user receives a 24-hour confirmation link at their verified address, and the factors are removed (and all sessions signed out) only when they confirm. Without a verified address use the offline `sendora-db mfa-reset` below. |
 | The only administrator is locked out of MFA | Stop Sendora, then run offline: `sendora-db mfa-reset -source /data/sendora.db -key-file /run/secrets/sendora_db_key -user <name>`. Start Sendora again. |
-| Account suspected compromised | Admin → Users → **force password reset** (deletes all its refresh tokens and invalidates existing access tokens immediately; the user must set a new password), or set a new password for it, which also invalidates its sessions. Reset its MFA if factors may be compromised. For external-login-only accounts, disable the user at the provider and remove the link or delete the account. |
-| Sign everybody out | Set or change `JWT_SECRET` and restart. Accounts are unaffected. |
+| Account suspected compromised | Admin → Users → **disable** the account (sign-in refused, sessions and access tokens end at once, share links answer like expired; nothing is deleted) or **sign out everywhere**, then **force password reset** (mails the user a one-time reset link; the administrator never sees it). Reset its MFA if factors may be compromised. For external-login-only accounts, also disable the user at the provider. Check the [audit log](Audit-Log) for what the account did. |
+| Sign everybody out | Set or change `JWT_SECRET` (or `JWT_SECRET_FILE`) and restart. Accounts are unaffected. |
+| Audit chain broken (`audit_chain` fails in `/api/health/ready`, or `sendora-db audit-verify` reports a break) | Treat it as a possible compromise: the output names the first sequence number that does not verify. Compare with the forwarded copy, preserve the data folder and investigate before restoring. |
+| Locked out by `admin_ip_allowlist` | Restart with `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST=true`, fix the list, remove the variable. |
 | SMTP or provider secret leaked | Rotate it at the mail provider or identity provider, update the Secret or file, restart. Provider type, client ID and issuer cannot change while accounts are linked; the secret can. |
 | Share link leaked | Delete the share or change its password. Expiry and deletion cannot recall copies already downloaded. |
 | Database key leaked | The key cannot be changed in place. Assume the database, its backups and the encrypted share files are readable by whoever has the key **and** the files. Once share files were uploaded with 0.1.2 or later the key cannot be rotated: a database import into a new instance with a new key ([2.1](#21-the-database-key)) would leave those files unreadable. Restrict access to the data and its backups, rotate all other secrets, let shares expire or remove them, and consider a new instance with a new key where users upload their files again. |
@@ -902,7 +965,7 @@ Plan your deployment around these; they are documented trade-offs, not hidden bu
 - **Key loss is final**, and there is no in-place key rotation.
 - **Account lockout can be triggered by anyone** who knows a username (15 minutes, password sign-in only).
 - **Invite tokens are stored in plain text** in the (encrypted) database.
-- **Outgoing OpenID Connect requests are not restricted** by Sendora; use egress controls.
+- **Outgoing OpenID Connect requests** refuse loopback, link-local and cloud-metadata targets (since 0.1.5), but private (RFC 1918) networks stay reachable on purpose; use egress controls.
 - **Passkeys** are tested against a software authenticator and test vectors, not every real device. Keep recovery codes.
 - **MFA does not cover** guests or external-login-only accounts (use the provider's MFA). No SMS or email codes.
 - **Account existence can leak** through self-registration (register with an address, then try to sign in). Keep registration off or domain-restricted.
@@ -911,9 +974,9 @@ Plan your deployment around these; they are documented trade-offs, not hidden bu
 - **Unlock tokens in URLs** (`?token=`, 2 hours) can end up in proxy access logs.
 - **Rate limits and blocking are not a complete DoS defence.** Rate counters are in memory and reset on restart. Add limits and monitoring at the proxy or a CDN; denial of service through unlimited traffic is out of scope for Sendora itself.
 - **No antivirus scanning and no bandwidth quotas.** Storage quotas do not replace disk capacity planning.
-- **Activity log** keeps at most 24 hours, is best-effort, contains no addresses, and is off by default.
-- **Health endpoint** checks only that the process answers.
-- **Images are not signed**; provenance and SBOM attestations are attached but unsigned.
+- **Audit log integrity** is tamper-evident, not tamper-proof: someone with the database key and write access can rewrite the whole chain. Forward it off the host to keep an independent copy.
+- **Audit records keep the former name** of an erased account until retention removes them (documented GDPR exception, see [Compliance and privacy](Compliance-and-Privacy)).
+- **Images up to 0.1.4 are not signed**; from 0.1.5 on images carry a cosign signature and provenance and SBOM attestations.
 - **Real-world integrations** (SMTP delivery, identity providers, browsers, reverse proxy settings, disaster recovery) must be validated in your own deployment.
 
 See also: [Security Notes](Security-Notes), [Configuration](Configuration), [Kubernetes Deployment](Kubernetes-Deployment), [Docker Deployment](Docker-Deployment), [Accounts and Authentication](Accounts-and-Authentication), [Upgrades and Backups](Upgrades-and-Backups), [Troubleshooting](Troubleshooting).
