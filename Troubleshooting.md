@@ -3,7 +3,7 @@ Common problems and their causes.
 | Symptom | Cause and fix |
 |---|---|
 | `database missing; explicit initialization required` | New, empty data folder: start once with `SENDORA_DB_INITIALIZE=true` |
-| `database key must be a restricted regular file` | Key readable by others or wrong owner: `chmod 0440` (container) or `0600`, owned by you/root |
+| `database key must be a restricted regular file` | Key readable by others or wrong owner: `chmod 0440` (container) or `0600`, owned by you/root. On Windows a key in a Windows folder always shows up as `rwxrwxrwx` in the container: keep the key in a Docker volume ([Installation: Docker](Installation-Docker#windows-powershell)) |
 | `required SQLCipher 4.20.0 engine unavailable` | Built against another SQLite; use the official image or build SQLCipher 4.20.0 |
 | Pod `Pending`, PVC `Pending`: "no storage class is set" / "unbound immediate PersistentVolumeClaims" | The cluster has no default StorageClass: set `storageClassName` on the PVC, mark a class as default, or create a matching PersistentVolume ([Kubernetes](Installation-Kubernetes)) |
 | `chmod /data: operation not permitted` | Data folder not owned by UID 10001: `chown 10001:10001`, or the init container on local Kubernetes |
