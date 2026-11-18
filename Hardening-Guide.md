@@ -29,7 +29,7 @@ Work through this list before you open DNS, the firewall or the Ingress to the i
 | 4 | Self-registration is **off** (`SENDORA_ALLOW_SELF_REGISTRATION=false`, the default), or restricted with `SENDORA_REGISTRATION_EMAIL_DOMAINS` and email verification on. | An open registration lets anyone create an account, use storage and send mail from your domain. See [6.1](#61-registration). |
 | 5 | Test accounts, test shares and test login providers are deleted. | Forgotten accounts with weak passwords are the easiest way in. Shares are bearer links: a test link still works until it expires. |
 | 6 | An MFA policy is chosen (at least `admins`), and every administrator has enrolled a factor and stored their recovery codes. | An administrator account controls all data, providers and settings. See [6.2](#62-multi-factor-authentication). |
-| 7 | A full backup exists (data folder **and** database), the database key has an **off-site copy**, and a restore has been tested. | Losing the key makes the database and all its backups unreadable forever. See [2.1](#21-the-database-key) and [7.2](#72-backups-and-restore-tests). |
+| 7 | A full backup exists (data folder **and** database), the database key has an **off-site copy**, and a restore has been tested. | Losing the key makes the database, all its backups and the encrypted share files unreadable forever. See [2.1](#21-the-database-key) and [7.2](#72-backups-and-restore-tests). |
 | 8 | The Sendora port is not reachable from the internet except through the proxy. | The proxy is where TLS, body limits, access logs and extra rate limits live. See [3.4](#34-do-not-expose-the-sendora-port-directly). |
 | 9 | Admin → Security shows **your real address** as "your address", not the proxy's. | Quick proof that item 2 works. |
 | 10 | SMTP and login providers have been tested with real accounts, including a failure case (wrong password, disabled user). | Automated tests do not prove that your mail server or identity provider is configured correctly. |
@@ -42,7 +42,7 @@ Sendora has these secrets:
 
 | Secret | How Sendora reads it | Recoverable if lost? |
 |---|---|---|
-| Database key | File named by `SENDORA_DB_KEY_FILE` (required) | **No.** The database and every database backup become unreadable. |
+| Database key | File named by `SENDORA_DB_KEY_FILE` (required) | **No.** The database, every database backup and the encrypted share files become unreadable. |
 | Session signing secret | Generated and stored in the encrypted database, or `JWT_SECRET` (environment variable) | Yes, but everyone is signed out. |
 | SMTP password | `SENDORA_SMTP_PASSWORD_FILE` (or `SENDORA_SMTP_PASS_FILE`), or the admin screen | Yes, set a new one. |
 | Login provider client secrets | `SENDORA_PROVIDER_<ID>_CLIENT_SECRET_FILE`, or the admin screen | Yes, rotate at the provider. |
@@ -50,7 +50,7 @@ Sendora has these secrets:
 
 ### 2.1 The database key
 
-The key encrypts the SQLite database (with SQLCipher), its write-ahead log and every new database backup. It is checked strictly at start:
+The key encrypts the SQLite database (with SQLCipher), its write-ahead log, every new database backup and, since 0.1.2, the stored share files (through a key per file derived from it; see [Encryption](Encryption)). It is checked strictly at start:
 
 - It must be a **regular file** containing **exactly 32 raw bytes** (not hex, not base64, no trailing newline).
 - Its permissions must have **no group-write and no "other" bits** (`mode & 0027 == 0`). `0400`, `0600` and `0440` are fine.
@@ -68,6 +68,8 @@ Otherwise Sendora refuses to start with `database key must be a restricted regul
 sendora-db keygen -key-file ./database.key
 ```
 
+The `openssl` line does not work on Windows (no `openssl` by default, and in Windows PowerShell 5.1 the `>` redirect re-encodes the 32 bytes into a 72-byte file). On Windows create the key as described in [Installation: Docker](Installation-Docker#windows-powershell) (inside a Docker volume) or [Installation: Kubernetes](Installation-Kubernetes#windows-powershell) (with PowerShell).
+
 **Store and protect it:**
 
 ```sh
@@ -84,7 +86,7 @@ sudo chmod 0440 database.key
 - generate a new key for an existing database (it will not open; Sendora never overwrites an unreadable database);
 - store the key in the same backup archive as the data. Anyone who has both can read the database.
 
-**Rotation limits.** There is no in-place "rekey" command. The only way to move to a new key is a database import:
+**Rotation limits.** There is no in-place "rekey" command. **Once share files have been uploaded with 0.1.2 or later, the key cannot be rotated at all:** those files are encrypted with keys derived from the database key, and a database import re-encrypts only the database, not the files, so they would be unreadable under a new key. Only an instance without such files (all files uploaded before 0.1.2, or none) can move to a new key, through a database import:
 
 1. Make an encrypted backup with the old key (Admin → Backups) and a copy of the `shares/` folder.
 2. Start a fresh instance with the **new** key and an empty data folder (`SENDORA_DB_INITIALIZE=true` for that first start only), finish setup with a temporary administrator.
@@ -847,7 +849,7 @@ Subscribe to the repository's releases and security advisories on GitHub. Keep t
   docker compose start
   ```
 
-- Shared files, uploads and branding are **not** encrypted by Sendora. Encrypt backup archives and the volume (disk or storage-class encryption) yourself.
+- Share files uploaded since 0.1.2 are encrypted by Sendora (see [Encryption](Encryption)); files uploaded earlier, upload staging and branding images are **not**. Encrypt backup archives and the volume (disk or storage-class encryption) yourself.
 - Store the database key **separately** from the backups. Store an external `JWT_SECRET` separately too.
 - **Test a restore** at least after every major change: start a separate instance from the backup with the key, sign in, open a share and download a file. An untested backup is a hope, not a backup.
 - Never expose the data directory, backups or raw database files through a web server.
@@ -883,7 +885,7 @@ It **never** records IP addresses, passwords, codes, tokens, typed usernames of 
 | Sign everybody out | Set or change `JWT_SECRET` and restart. Accounts are unaffected. |
 | SMTP or provider secret leaked | Rotate it at the mail provider or identity provider, update the Secret or file, restart. Provider type, client ID and issuer cannot change while accounts are linked; the secret can. |
 | Share link leaked | Delete the share or change its password. Expiry and deletion cannot recall copies already downloaded. |
-| Database key leaked | The key cannot be changed in place. Assume the database and its backups are readable by whoever has the key **and** the files. Rotate through a database import into a new instance with a new key ([2.1](#21-the-database-key)), rotate all other secrets, and retire old backups. |
+| Database key leaked | The key cannot be changed in place. Assume the database, its backups and the encrypted share files are readable by whoever has the key **and** the files. Once share files were uploaded with 0.1.2 or later the key cannot be rotated: a database import into a new instance with a new key ([2.1](#21-the-database-key)) would leave those files unreadable. Restrict access to the data and its backups, rotate all other secrets, let shares expire or remove them, and consider a new instance with a new key where users upload their files again. |
 | External provider down, local login disabled | Start with `SENDORA_FORCE_LOCAL_LOGIN=true`, remove it afterwards. |
 
 Report vulnerabilities in Sendora itself privately through GitHub's **Security → Report a vulnerability** on the repository, not in a public issue. See [SECURITY.md](https://github.com/mhenderik/sendora/blob/main/SECURITY.md).

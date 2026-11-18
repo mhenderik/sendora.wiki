@@ -147,7 +147,7 @@ go build -trimpath -o sendora-db ./cmd/sendora-db
 ```
 
 - The binaries `sendora` and `sendora-db` in the repository root are git-ignored, as are `web/dist/` and `web/node_modules/`.
-- To embed a version number (shown in the footer to signed-in users and to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.1.3"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
+- To embed a version number (shown in the footer to signed-in users and to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.1.4"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
 - Frontend changes require a new frontend build **and** recompiling the executable, because the files are embedded.
 - The Go executable is dynamically linked against SQLCipher; it is not a static binary.
 
@@ -155,7 +155,7 @@ go build -trimpath -o sendora-db ./cmd/sendora-db
 
 ## Create the database key
 
-Sendora needs an external **32-byte key** that encrypts the database. Create it **once**, outside the repository and outside the data folder:
+Sendora needs an external **32-byte key** that encrypts the database and the stored share files. Create it **once**, outside the repository and outside the data folder:
 
 ```sh
 mkdir -p "$HOME/.config/sendora"
@@ -171,7 +171,7 @@ or, with OpenSSL:
 ```
 
 - The key is exactly **32 random raw bytes**: not hex, not base64, not a password, no newline.
-- Back it up to protected off-host storage **now**. Losing it makes the database and all its backups unrecoverable. Never regenerate it for an existing database.
+- Back it up to protected off-host storage **now**. Losing it makes the database, all its backups and the encrypted share files unrecoverable. Never regenerate it for an existing database.
 - At start the key file must be a regular file **without group-write or world permissions**, owned by **root or the user running Sendora**. `keygen` creates it with mode 0600.
 
 ---

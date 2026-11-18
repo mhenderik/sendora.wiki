@@ -57,7 +57,7 @@ Details: [Upgrades-and-Backups](Upgrades-and-Backups#what-is-encrypted-and-what-
 
 - Served with a Content-Security-Policy (same origin only). HSTS is sent when requests arrive over HTTPS.
 - Request-origin checks on state-changing requests.
-- Public endpoints do not reveal the version number (administrators see it under Statistics).
+- Public endpoints and pages do not reveal the version number. The running version is shown in the footer to signed-in users and to administrators under Statistics.
 
 **Shares and files**
 
@@ -127,7 +127,7 @@ These measures, bounded work queues and the integrity checks are **not a complet
 - **No antivirus, no bandwidth quota**, and no guarantee of external mail or provider availability.
 - **Disk capacity**: per-user quotas cover stored and reserved bytes only. Upload staging, download snapshots and backups still compete for disk space; plan capacity separately.
 - **Public operation** needs privacy and retention policies, abuse handling, monitoring, capacity limits, protected backups, tested restores, dependency updates, and validation of your real SMTP and OAuth integrations.
-- **The database key** (`SENDORA_DB_KEY_FILE`) is the only secret that cannot be regenerated: losing it makes the database and its backups unreadable. Keep a separate, protected copy and never commit it.
+- **The database key** (`SENDORA_DB_KEY_FILE`) is the only secret that cannot be regenerated: losing it makes the database, its backups and the encrypted share files unreadable. Keep a separate, protected copy and never commit it.
 - The name "Sendora" has not been checked for trademark or domain availability.
 
 ## Known trade-offs

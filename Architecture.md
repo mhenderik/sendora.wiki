@@ -123,7 +123,7 @@ DATA_DIR/
 
 In memory only (lost on restart, by design): rate-limit buckets, failed-attempt counters before a ban, used MFA token IDs, WebAuthn challenges, download-mail throttle, cached settings for the event log. Persistent bans are in `ip_bans`.
 
-The database key is **never** in `DATA_DIR`: it comes from `SENDORA_DB_KEY_FILE`. Losing it makes the database unrecoverable.
+The database key is **never** in `DATA_DIR`: it comes from `SENDORA_DB_KEY_FILE`. Losing it makes the database, its backups and the encrypted share files unrecoverable.
 
 ## Single instance
 

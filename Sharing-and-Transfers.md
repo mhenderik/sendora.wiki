@@ -71,7 +71,7 @@ How a protected share behaves:
 | Delete expired files after (days) | `clean_files_days` | 7 |
 
 - A new share uses the default expiry unless the uploader chooses another; a longer value is reduced to the maximum.
-- **Change expiry later**: the owner (or an administrator) can set a new absolute expiry date or *never expires* on an existing share, shortening or extending it. Non-administrators stay bound by the maximum; *never expires* is only available to them when there is no maximum.
+- **Change expiry later**: only the owner can set a new absolute expiry date or *never expires* on an existing share, shortening or extending it; an administrator cannot change other users' shares. Non-administrators stay bound by the maximum; *never expires* is only available to them when there is no maximum. (An administrator is exempt from the maximum on their own shares only.)
 - The owner can also **expire a share now**.
 - An expired share can be reactivated by setting a new expiry, but only while its files still exist. Files already removed by clean-up are not restored.
 
@@ -83,7 +83,7 @@ How a protected share behaves:
 
 ## Editing a share
 
-In **My shares → Edit** the owner (or an administrator) can change:
+In **My shares → Edit** only the owner can change (administrators cannot open or edit other users' shares):
 
 - name and description,
 - download limit,
@@ -91,7 +91,7 @@ In **My shares → Edit** the owner (or an administrator) can change:
 
 **Add and remove files** in an existing share:
 
-- Only the owner can add files; the owner or an administrator can remove files.
+- Only the owner can add and remove files, never an administrator.
 - Added files use the normal resumable upload and checksum process, count towards the owner's quota, and count towards the maximum share size together with the files already in the share.
 - A name that already exists in the share is renamed automatically: `photo.jpg` becomes `photo (2).jpg`.
 - The last file of a share cannot be removed; delete the share instead.

@@ -53,6 +53,21 @@ kubectl -n sendora set env deploy/sendora SENDORA_DB_INITIALIZE=false
 
 The minimal manifest runs a one-time init container as root to give the volume to UID 10001.
 
+### Windows (PowerShell)
+
+Windows has no `openssl` by default, and in Windows PowerShell 5.1 the `>` redirect re-encodes the output (in a test, 32 random bytes became a 72-byte file, which is not a valid key), so do not use `openssl rand 32 > database.key` there. Create the key with .NET instead; this was tested in Windows PowerShell 5.1 and PowerShell 7.7 (the file is exactly 32 bytes). Then run the same `kubectl` commands as above:
+
+```powershell
+$key = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($key); $rng.Dispose()
+[System.IO.File]::WriteAllBytes("$PWD\database.key", $key)
+kubectl create namespace sendora
+kubectl -n sendora create secret generic sendora-db-key --from-file=database.key=./database.key
+```
+
+The remaining commands (`kubectl apply`, `rollout status`, `logs`, `port-forward`, `set env`) are the same; on Windows use `Select-String "setup code"` instead of `grep "setup code"`.
+
 ## Production
 
 Follow the [Kubernetes deployment](Kubernetes-Deployment). In short:

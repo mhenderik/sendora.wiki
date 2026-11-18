@@ -67,7 +67,7 @@ on:
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
-      version: { description: "Version to build (without v), e.g. 0.1.3", required: true }
+      version: { description: "Version to build (without v), e.g. 0.1.4", required: true }
 ```
 
 Steps:
@@ -77,9 +77,9 @@ Steps:
 3. Login to `ghcr.io` with `github.actor` / `GITHUB_TOKEN`.
 4. `docker/metadata-action@v5` creates the tags for `ghcr.io/${{ github.repository }}`:
 
-   | Tag | Example for `v0.1.3` |
+   | Tag | Example for `v0.1.4` |
    |---|---|
-   | `type=semver,pattern={{version}}` | `0.1.3` |
+   | `type=semver,pattern={{version}}` | `0.1.4` |
    | `type=semver,pattern={{major}}.{{minor}}` | `0.1` |
    | `type=raw,value=latest,enable=...` | `latest` (only on a tag push) |
 
@@ -101,17 +101,18 @@ Things to know:
 - [Semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`, tags `vX.Y.Z`.
 - **0.1.2**: encryption of shared files at rest, administrators can no longer see other users' shares, and a new floating interface with a folder tree for uploads.
 - **0.1.3**: the running version is shown in the footer for signed-in users.
-- While on 0.x: new features or behaviour changes → minor (`0.2.0`); fixes only → patch (`0.1.3`). Changes that require operator action (new required variable, offline migration) must be called out in the changelog.
+- **0.1.4**: a wrong database key is reported as such (`database cannot be read with supplied key`); documentation for Windows.
+- While on 0.x: new features or behaviour changes → minor (`0.2.0`); fixes only → patch (`0.1.4`). Changes that require operator action (new required variable, offline migration) must be called out in the changelog.
 - Database migrations are additive only (`CONTRIBUTING.md`), so upgrades within the same major version must not need manual database work. See [Data-Model-and-Migrations](Data-Model-and-Migrations).
 - The version string appears in:
 
   | Place | Value |
   |---|---|
   | `main.go` | `var version = "dev"` (local builds) |
-  | `Dockerfile` | `ARG VERSION=0.1.3` (default for local `docker build`) |
+  | `Dockerfile` | `ARG VERSION=0.1.4` (default for local `docker build`) |
   | release workflow | from the tag |
-  | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml` | `image: ghcr.io/mhenderik/sendora:0.1.3` |
-  | `deploy/compose/.env.example` | `SENDORA_VERSION=0.1.3` |
+  | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml` | `image: ghcr.io/mhenderik/sendora:0.1.4` |
+  | `deploy/compose/.env.example` | `SENDORA_VERSION=0.1.4` |
   | `docs/quickstart-docker.md`, `docs/quickstart-kubernetes.md` and the wiki installation pages | example image tags |
 
   The running version is shown in the footer for signed-in users (`/api/users/me` returns `version`, read in `App.vue`) and to administrators under Admin → Statistics (`system.version` in `views/admin/Stats.vue`). It is deliberately not exposed on public pages or endpoints; a test (`TestVersionOnlyForSignedInUsers`) checks this.

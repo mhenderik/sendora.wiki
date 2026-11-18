@@ -62,7 +62,7 @@ SQLCipher does **not** encrypt:
 
 Use volume or disk encryption and restricted access for the whole data directory.
 
-> **Key loss is unrecoverable.** A copied database does not contain its key. Keep a protected copy of `SENDORA_DB_KEY_FILE` off the host, separate from the backups. A backup is unreadable without the key it was made with.
+> **Key loss is unrecoverable.** A copied database does not contain its key. Keep a protected copy of `SENDORA_DB_KEY_FILE` off the host, separate from the backups. A backup is unreadable without the key it was made with, and so are the share files uploaded since 0.1.2.
 
 ## What to back up
 

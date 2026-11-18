@@ -18,6 +18,7 @@ Not covered by Sendora: [end-to-end encryption](#what-this-protects-and-what-it-
 - **Generate it randomly.** The key is used as it is, as an encryption key, and not stretched like a password. Sendora checks the length (32 bytes) but cannot tell a random key from a weak one, so never type one in or reuse a password.
 - **Keep it apart from the data.** A copy of the data volume together with the key file is a copy of everything. In Docker use a secret, in Kubernetes a `Secret` mounted read-only.
 - **Keep a backup of it** somewhere safe, away from the host: without it neither the database nor the stored files can be recovered, and nobody can help you recover them.
+- **Wrong key?** With a wrong or missing key Sendora stops with `database cannot be read with supplied key` (0.1.3 and older reported `required SQLCipher 4.20.0 engine unavailable`) and never touches the database: it is only opened read-only to test the key. Putting the right key back is enough.
 - **Do not change it.** There is no key-rotation tool yet; a different key makes existing encrypted files unreadable (see [Backups, moving and keys](#backups-moving-and-keys)).
 
 ## Database: SQLCipher 4.20.0
@@ -114,7 +115,7 @@ This is why adding a file is not a heavy step: there is no extra read or write c
 
 ### What stays visible
 
-- The file name is part of the name on disk (`<number>_<original name>`), and the folder name is the share's ID. File names and the share structure are also in the database, which is encrypted separately.
+- The file name is part of the name on disk: `<number>_<original name>` for files of the first upload, `<random prefix>_<original name>` for files added to the share later. The folder name is the share's link ID. File names and the share structure are also in the database, which is encrypted separately.
 - The stored size reveals the plain size to within a few bytes. There is no padding.
 - Modification times and the number of files in a share are visible to anyone who can read the volume.
 

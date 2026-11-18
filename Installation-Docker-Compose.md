@@ -25,6 +25,8 @@ SENDORA_DB_INITIALIZE=true docker compose up -d
 docker compose logs sendora | grep "setup code"
 ```
 
+Docker Desktop on macOS handles ownership itself. **On Windows** a key in a normal (Windows) folder is refused: Docker Desktop shows it to the container with the permissions `rwxrwxrwx`, and Sendora rejects a key that other users could read (`database key must be a restricted regular file`). The `openssl` line does not work there either. These Compose files have not been tested on Windows; the tested way to run Sendora on Windows is the [single container with Docker volumes](Installation-Docker#windows-powershell).
+
 Open `APP_URL`, enter the setup code, create the administrator, then restart normally:
 
 ```sh

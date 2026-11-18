@@ -60,7 +60,18 @@ kubectl create namespace sendora
 kubectl -n sendora create secret generic sendora-db-key --from-file=database.key=./database.key
 ```
 
-The key is exactly 32 random bytes and encrypts the database. **Keep a copy in a safe place now**: without it the data cannot be read, and it can never be regenerated. More in [Database key and Secret](#database-key-and-secret).
+On **Windows (PowerShell)** there is no `openssl` by default, and in Windows PowerShell 5.1 the `>` redirect re-encodes the key (32 bytes became 72 in a test), so do not use the `openssl` line there. Create the key with .NET instead (tested in Windows PowerShell 5.1 and PowerShell 7.7; the file is exactly 32 bytes); the `kubectl` commands are the same:
+
+```powershell
+$key = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($key); $rng.Dispose()
+[System.IO.File]::WriteAllBytes("$PWD\database.key", $key)
+kubectl create namespace sendora
+kubectl -n sendora create secret generic sendora-db-key --from-file=database.key=./database.key
+```
+
+The key is exactly 32 random bytes and encrypts the database and the stored share files. **Keep a copy in a safe place now**: without it the data cannot be read, and it can never be regenerated. More in [Database key and Secret](#database-key-and-secret).
 
 ### 3. Deploy
 
@@ -150,15 +161,15 @@ Secrets are created separately with `kubectl` and are **never stored in the mani
 
 ## Image choice and pinning
 
-- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.1.3`. The full manifest carries the comment "Not a published release: build/push your image and replace this": check that the tag exists in the registry, or build your own.
+- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.1.4`. This is the published release image (the full manifest says "pin a version or digest; see the releases on GitHub"); to use your own build, replace the `image:` line.
 - Released images are built for `linux/amd64` and `linux/arm64` (see [Releases and images](#releases-and-images)).
-- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.1.3@sha256:<digest>`.
+- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.1.4@sha256:<digest>`.
 
 To build and push your own image:
 
 ```sh
-IMAGE=registry.example.com/sendora:0.1.3
-docker build --build-arg VERSION=0.1.3 -t "$IMAGE" .
+IMAGE=registry.example.com/sendora:0.1.4
+docker build --build-arg VERSION=0.1.4 -t "$IMAGE" .
 docker push "$IMAGE"
 ```
 
@@ -348,7 +359,7 @@ Other admission policies in your cluster (for example Kyverno or Gatekeeper rule
 
 ## Database key and Secret
 
-Sendora encrypts its database with SQLCipher using an external **32-byte key**. The key is never stored in the database or in backups.
+Sendora encrypts its database with SQLCipher using an external **32-byte key**; since 0.1.2 the stored share files are encrypted with keys derived from it ([Encryption](Encryption)). The key is never stored in the database or in backups.
 
 ### Generate the key once
 
@@ -361,9 +372,11 @@ Generate it **once**, on a trusted machine, outside the repository. It must be e
 sendora-db keygen -key-file ./database.key
 ```
 
+On Windows use the PowerShell commands in [Create the database key and the Secret](#2-create-the-database-key-and-the-secret).
+
 Store a copy in a password manager or other protected off-cluster storage **before you continue**:
 
-- Losing the key makes the database **and all its backups** unreadable. It can never be regenerated.
+- Losing the key makes the database, **all its backups** and the encrypted share files unreadable. It can never be regenerated.
 - **Never generate a new key for an existing database.**
 
 ### Create the Secret
@@ -750,7 +763,7 @@ spec:
     seccompProfile: { type: RuntimeDefault }
   containers:
     - name: sendora-db
-      image: ghcr.io/mhenderik/sendora:0.1.3   # same image as the Deployment
+      image: ghcr.io/mhenderik/sendora:0.1.4   # same image as the Deployment
       command: ["sendora-db", "verify", "-source", "/data/sendora.db"]
       env:
         - { name: SENDORA_DB_KEY_FILE, value: /run/secrets/sendora/database.key }
@@ -817,7 +830,7 @@ kubectl -n sendora logs deploy/sendora -c volume-owner   # if you use the init c
 | `database missing; explicit initialization required` | New, empty volume (or the wrong volume or `DATA_DIR`). For a genuinely new installation set `SENDORA_DB_INITIALIZE: "true"` once ([First start](#first-start)). If you expected existing data, check the PVC instead. |
 | `database cannot be read with supplied key` | Wrong key for this database. Use the original key; never generate a new one for existing data. |
 | `plaintext database requires offline SQLCipher migration` | An old unencrypted database. Migrate it offline ([Installation from Source](Installation-From-Source#migrating-a-plaintext-database-to-sqlcipher)). |
-| `required SQLCipher 4.20.0 engine unavailable` | A self-built image without the exact SQLCipher 4.20.0 engine. Build from the project's Dockerfile. |
+| `required SQLCipher 4.20.0 engine unavailable` | A self-built image without the exact SQLCipher 4.20.0 engine. Build from the project's Dockerfile. With 0.1.3 or older this message could also mean a wrong key (since 0.1.4 that is reported as `database cannot be read with supplied key`). |
 | `configuration: SENDORA_...: ...` | A ConfigMap value is invalid, or a `_FILE` variable points to a missing file. The message names the variable. |
 | `invalid trusted proxy "..."` | `SENDORA_TRUSTED_PROXIES` contains something that is not an IP address or CIDR range. |
 | `JWT_SECRET must be at least 32 characters` | A short `JWT_SECRET` is set. Remove it (a secret is generated) or use 32+ characters. |
@@ -839,10 +852,10 @@ More general problems: [Troubleshooting](Troubleshooting).
 
 ## Releases and images
 
-Pushing a version tag (for example `v0.1.3`) to the GitHub repository runs the release workflow ([`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)). It:
+Pushing a version tag (for example `v0.1.4`) to the GitHub repository runs the release workflow ([`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)). It:
 
 - builds the image for `linux/amd64` and `linux/arm64`;
-- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.1.3`, `:0.1` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
+- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.1.4`, `:0.1` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
 - attaches provenance and an SBOM.
 
 A new package on ghcr.io is **private** until its visibility is set to public in the package settings on GitHub. For a private package, create an `imagePullSecret` with a token that has `read:packages`:

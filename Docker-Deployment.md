@@ -44,7 +44,7 @@ The image is built by the multi-stage [`Dockerfile`](https://github.com/mhenderi
 |---|---|---|
 | `web` | `node:22-alpine` | `npm ci` and `npm run build` of the Vue frontend (`web/dist`) |
 | `sqlcipher` | `golang:1.26-bookworm` | Downloads **official SQLCipher 4.20.0 source** from `https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v4.20.0.tar.gz`, checks SHA-256 `38705f51b61ac0636a5fd064f9a77fafabc7227b2aa2513f1b14c8bb1102affc`, builds it with OpenSSL as `libsqlcipher.so.0` with its own header directory and `sqlcipher.pc`, builds the `sqlcipher` command-line shell, and checks `PRAGMA cipher_version` is `4.20.0` |
-| `build` | the `sqlcipher` stage | Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.1.3`) and `/sendora-db` |
+| `build` | the `sqlcipher` stage | Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.1.4`) and `/sendora-db` |
 | runtime | `debian:bookworm-slim` | The final image, below |
 
 The SQLCipher library gets its own names (library, header directory, pkg-config name) so it can never be mixed up with a system SQLite. The application also checks the engine version every time it opens a database and refuses any other engine.
@@ -78,13 +78,13 @@ Environment defaults set in the image:
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/api/health || exit 1
 ```
 
-- `/api/health` answers `{"status":"ok"}`. It reports **process health only**: not storage state, SMTP readiness or the HTTPS route. It shows no version number (administrators see the version under Statistics).
+- `/api/health` answers `{"status":"ok"}`. It reports **process health only**: not storage state, SMTP readiness or the HTTPS route. It shows no version number (the running version is shown in the footer to signed-in users and to administrators under Statistics).
 - The check is **hard-coded to port 8080**. If you change the container's `PORT`, also change the published port, the proxy upstream and the health check (`healthcheck:` in Compose). Changing only the **host** side of a port mapping needs none of that.
 
 ### Building the image yourself
 
 ```sh
-docker build --build-arg VERSION=0.1.3 -t registry.example.com/sendora:0.1.3 .
+docker build --build-arg VERSION=0.1.4 -t registry.example.com/sendora:0.1.4 .
 ```
 
 Building needs network access for the base images, npm packages, Go modules and the SQLCipher source.
@@ -93,15 +93,17 @@ Building needs network access for the base images, npm packages, Go modules and 
 
 ## Database key and data folder
 
-Sendora encrypts its database with an external key. Create it **once** and back it up immediately (password manager or other protected off-site storage):
+Sendora encrypts its database and the stored share files with an external key. Create it **once** and back it up immediately (password manager or other protected off-site storage):
 
 ```sh
 (umask 077; set -C; openssl rand 32 > database.key)
 mkdir -p data
 ```
 
+On Windows this does not work: see [Installation: Docker](Installation-Docker#windows-powershell).
+
 - It must be exactly **32 random raw bytes**: not hex, base64, a password, or text with a newline. The command refuses to overwrite an existing file.
-- Losing it makes the database **and all backups** unreadable. Never regenerate it for an existing database.
+- Losing it makes the database, **all backups** and the encrypted share files unreadable. Never regenerate it for an existing database.
 - Keep it outside the data folder and outside any Git repository. `.env`, `sendora.env`, `database.key`, `*.key` and `data/` are git-ignored in `deploy/compose/`.
 
 At start, Sendora refuses the key file unless it is a regular file **without group-write or world permissions**, owned by **root or the container user (UID 10001)**, and exactly 32 bytes long.
@@ -132,7 +134,8 @@ Notes:
 - Compose's `secrets:` with `file:` mounts the host file directly. Compose's `uid`, `gid` and `mode` options **cannot remap** ownership of local-file secrets, so provision the host file correctly first.
 - Restored data must be owned by UID 10001 too: `sudo chown -R 10001:10001 data`.
 - Do **not** solve permission errors by making anything world-writable or by running the container as root.
-- **Docker Desktop** on macOS and Windows maps file ownership itself, so the `chown` steps are usually not needed. Its file-sharing behaviour differs per version: if the container refuses the key, check the effective owner and mode inside the container, and arrange root or UID 10001 ownership; never relax permissions to world-readable.
+- **Docker Desktop on macOS** maps file ownership itself, so the `chown` steps are usually not needed. Its file-sharing behaviour differs per version: if the container refuses the key, check the effective owner and mode inside the container, and arrange root or UID 10001 ownership; never relax permissions to world-readable.
+- **Docker Desktop on Windows** shows files from a Windows folder to the container with the permissions `rwxrwxrwx`, and Sendora refuses such a key (`database key must be a restricted regular file`). Keep the key and the data in Docker volumes instead, as in [Installation: Docker](Installation-Docker#windows-powershell).
 
 ---
 
@@ -156,7 +159,7 @@ The folder [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/de
 
 | Variable | Default in `.env.example` | Meaning |
 |---|---|---|
-| `SENDORA_VERSION` | `0.1.3` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
+| `SENDORA_VERSION` | `0.1.4` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
 | `SENDORA_BIND` | `127.0.0.1` | Host address the port is published on |
 | `SENDORA_PORT` | `8080` | Host port |
 | `APP_URL` | `http://localhost:8080` | Public address (links, callbacks, origin checks, secure cookies) |
@@ -481,7 +484,7 @@ docker run -d --name sendora -p 127.0.0.1:8080:8080 \
   -e SENDORA_DB_KEY_FILE=/run/secrets/database.key \
   -e SENDORA_DB_INITIALIZE=true \
   -e APP_URL=http://localhost:8080 \
-  ghcr.io/mhenderik/sendora:0.1.3
+  ghcr.io/mhenderik/sendora:0.1.4
 docker logs sendora | grep "setup code"
 ```
 
@@ -551,7 +554,7 @@ docker compose start sendora
 | `chmod /data: operation not permitted` or other permission errors on `/data` | The data folder is not owned by UID 10001 ([Linux bind-mount ownership](#linux-bind-mount-ownership)) |
 | `database key file owner is not trusted` | Key owned by your own user; `chown root:10001` (mode 0440) or `chown 10001` (mode 0400) |
 | `database key must be a restricted regular file` | Key is group-writable or world-readable, or not a regular file (for example a missing file that Docker created as a directory) |
-| `database key file must contain exactly 32 raw bytes` | Key is hex/base64 text or has a newline; generate it with `openssl rand 32` |
+| `database key file must contain exactly 32 raw bytes` | Key is hex/base64 text or has a newline; generate it with `openssl rand 32`. In Windows PowerShell 5.1 the `>` redirect re-encodes the output (32 bytes became 72), so create the key inside Docker as in [Installation: Docker](Installation-Docker#windows-powershell) |
 | `database missing; explicit initialization required` | New, empty data folder: start once with `SENDORA_DB_INITIALIZE=true`. If you expected data, check `SENDORA_DATA_DIR`. |
 | `database cannot be read with supplied key` | Wrong key for this database |
 | `plaintext database requires offline SQLCipher migration` | Old unencrypted database; see [Installation from Source](Installation-From-Source#migrating-a-plaintext-database-to-sqlcipher) |

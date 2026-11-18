@@ -9,7 +9,8 @@ See also: [Architecture](Architecture#database-sqlcipher-with-one-pooled-connect
 1. Key must be 32 bytes. A missing `sendora.db` is only created when `SENDORA_DB_INITIALIZE=true`. Every opener resolves the path through `store.DBPath` (`internal/store/dbfile.go`), which first renames an old `fileshare.db` and its sidecars once (sidecars before the main file, so an interrupted rename resumes; both names present is an error).
 2. An existing file whose header is `SQLite format 3\0` is **plaintext** → refused ("requires offline SQLCipher migration").
 3. The file is first opened read-only to prove the key works, before any chmod, WAL PRAGMA or migration write.
-4. `openStore` (`store.go`): create data directories (0700), chmod DB/WAL/SHM to 0600, `openCipherDB`, `initSchema` (PRAGMAs + base `schema`), `runMigrations`.
+4. A wrong or missing key makes SQLite report "file is not a database" (`sqlite3.ErrNotADB`) while `openCipherDB` reads `PRAGMA cipher_version`; that error is mapped to `database cannot be read with supplied key`. Any other failure there, or a version that does not start with `4.20.0 `, gives `required SQLCipher 4.20.0 engine unavailable` (before 0.1.4 a wrong key gave this message too).
+5. `openStore` (`store.go`): create data directories (0700), chmod DB/WAL/SHM to 0600, `openCipherDB`, `initSchema` (PRAGMAs + base `schema`), `runMigrations`.
 
 `store.Open` (plaintext) exists only for tests and legacy fixtures.
 
