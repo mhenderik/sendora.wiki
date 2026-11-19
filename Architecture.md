@@ -4,18 +4,14 @@ See also: [Code layout](Code-Layout) · [Request flow](Request-Flow) · [Data mo
 
 ## One binary
 
-- **Entry point**: Reads the DB key, opens the store, builds `app.Server`, starts jobs, runs `http.Server`.
-  - Where: [`main.go`](https://github.com/mhenderik/sendora/blob/main/main.go) → `main`
-- **Frontend**: The Vite build (`web/dist`) is compiled into the binary; `fs.Sub(distFS, "web/dist")` is passed to `app.New`. Build the frontend **before** `go build`.
-  - Where: `//go:embed all:web/dist` in `main.go`
-- **SPA fallback**: Any non-`/api/` path serves a file from the embed or `index.html`, with the SPA Content-Security-Policy (`spaCSP`). Unknown `/api/...` paths answer JSON 404.
-  - Where: [`internal/app/server.go`](https://github.com/mhenderik/sendora/blob/main/internal/app/server.go) → `spa`
-- **Router**: [chi v5](https://github.com/go-chi/chi). All API routes are under `/api`.
-  - Where: `internal/app/server.go` → `Router`
-- **Version**: Set at build time with `-ldflags`.
-  - Where: `main.go` → `var version = "dev"`
-- **Health check**: `sendora healthcheck` (the only argument) asks `http://127.0.0.1:$PORT/api/health` with a 2-second timeout and exits 0 or 1; the container `HEALTHCHECK` uses it instead of `wget`.
-  - Where: `healthcheck.go`
+| Piece | Where | Notes |
+|---|---|---|
+| Entry point | [`main.go`](https://github.com/mhenderik/sendora/blob/main/main.go) → `main` | Reads the DB key, opens the store, builds `app.Server`, starts jobs, runs `http.Server`. |
+| Frontend | `//go:embed all:web/dist` in `main.go` | The Vite build (`web/dist`) is compiled into the binary; `fs.Sub(distFS, "web/dist")` is passed to `app.New`. Build the frontend **before** `go build`. |
+| SPA fallback | [`internal/app/server.go`](https://github.com/mhenderik/sendora/blob/main/internal/app/server.go) → `spa` | Any non-`/api/` path serves a file from the embed or `index.html`, with the SPA Content-Security-Policy (`spaCSP`). Unknown `/api/...` paths answer JSON 404. |
+| Router | `internal/app/server.go` → `Router` | [chi v5](https://github.com/go-chi/chi). All API routes are under `/api`. |
+| Version | `main.go` → `var version = "dev"` | Set at build time with `-ldflags`. |
+| Health check | `healthcheck.go` | `sendora healthcheck` (the only argument) asks `http://127.0.0.1:$PORT/api/health` with a 2-second timeout and exits 0 or 1; the container `HEALTHCHECK` uses it instead of `wget`. |
 
 Startup order in `main`:
 
@@ -70,12 +66,11 @@ Why it deadlocks: `database/sql` hands the only connection to the open `Tx` (unt
 
 What counts as "a query" is easy to miss. These helpers all use the DB:
 
-- **`Store.Setting`, `SettingBool`, `SettingInt`, `SetSetting`, `ValidMailLanguage`, `ValidUILanguage`, `UserStorageUsage` (opens its own Tx)**
-  - File: `internal/store/*.go`
-- **`userByID`, `fillMFA`, `userHasFactor`, `mfaGate`, `idleLogoutMinutes`, `secureCookies`, `emailBaseURL`, `baseURL`, `localLoginEnabled`, `usernameOf`**
-  - File: `internal/app/*.go`
-- **`logEvent`, `auditWrite` (synchronous audit append; reads `audit_log_ip`)**
-  - File: `internal/app/audit.go`
+| Helper | File |
+|---|---|
+| `Store.Setting`, `SettingBool`, `SettingInt`, `SetSetting`, `ValidMailLanguage`, `ValidUILanguage`, `UserStorageUsage` (opens its own Tx) | `internal/store/*.go` |
+| `userByID`, `fillMFA`, `userHasFactor`, `mfaGate`, `idleLogoutMinutes`, `secureCookies`, `emailBaseURL`, `baseURL`, `localLoginEnabled`, `usernameOf` | `internal/app/*.go` |
+| `logEvent`, `auditWrite` (synchronous audit append; reads `audit_log_ip`) | `internal/app/audit.go` |
 
 Patterns the code uses to obey the rule:
 
@@ -91,22 +86,12 @@ Because there is only one connection, keep transactions short and never do disk 
 
 ## Sessions: short-lived access tokens, rotating refresh tokens
 
-- **Access token (JWT HS256, `purpose=access`, session ID `sid`)**
-  - Lifetime: 15 min
-  - Storage: Browser memory, `Authorization: Bearer`
-  - Code: `internal/app/auth.go` → `accessTokenAt`
-- **Refresh token (64 hex chars)**
-  - Lifetime: rotated on every refresh; session capped at 30 days (`sessionMaxAge`)
-  - Storage: `HttpOnly` cookie `refresh`, path `/api/auth`, `SameSite=Lax`; SHA-256 hash in `refresh_tokens`
-  - Code: `issueSessionSince`, `refresh`
-- **MFA token (JWT, `purpose=mfa`)**
-  - Lifetime: 5 min, single use
-  - Storage: Response body between the two login steps
-  - Code: `internal/app/mfa.go` → `mfaToken`
-- **Share unlock token (JWT, `purpose=share`)**
-  - Lifetime: 2 h
-  - Storage: `X-Share-Token` header or `?token=`
-  - Code: `internal/app/shares.go` → `shareToken`
+| Token | Lifetime | Storage | Code |
+|---|---|---|---|
+| Access token (JWT HS256, `purpose=access`, session ID `sid`) | 15 min | Browser memory, `Authorization: Bearer` | `internal/app/auth.go` → `accessTokenAt` |
+| Refresh token (64 hex chars) | rotated on every refresh; session capped at 30 days (`sessionMaxAge`) | `HttpOnly` cookie `refresh`, path `/api/auth`, `SameSite=Lax`; SHA-256 hash in `refresh_tokens` | `issueSessionSince`, `refresh` |
+| MFA token (JWT, `purpose=mfa`) | 5 min, single use | Response body between the two login steps | `internal/app/mfa.go` → `mfaToken` |
+| Share unlock token (JWT, `purpose=share`) | 2 h | `X-Share-Token` header or `?token=` | `internal/app/shares.go` → `shareToken` |
 
 Each request checks `revoked_access_tokens` (filled by logout), that the token's session (`sid`, a refresh-token family) still exists and the account is not disabled (`sessionStillValid`, `sessions.go`), and compares the `credential` claim with `credentialVersion(user)` — an HMAC over ID, password hash, email, `must_change_password` and the MFA epoch (`internal/app/security.go`). Changing any of those invalidates all access tokens at once. Details: [Authentication internals](Authentication-Internals).
 
@@ -114,16 +99,13 @@ The stored secret is `JWT_SECRET` or, if unset, a random value stored as setting
 
 ## Background work
 
-- **Maintenance**: `maintain()` once at start, then every 10 minutes; daily encrypted backup and pruning when `backups_enabled`; audit retention purge.
-  - Started by: `RunJobs` (`internal/app/jobs.go`)
-- **Audit chain check**: One full verification of the audit chain in the background at start (in chunks); status requests then verify only new records.
-  - Started by: `RunJobs`
-- **Download notification outbox**: One worker, wakes every second or on `downloadMailWake`; persistent queue in `download_mail_outbox`.
-  - Started by: `RunDownloadMail` (`internal/app/mail.go`)
-- **Mail queue**: 4 goroutines reading a 256-slot channel; full queue drops the message with a log line.
-  - Started by: `queueMail` (`internal/app/mailguard.go`)
-- **Audit forwarding**: One goroutine per configured destination (stdout, syslog, webhook), 10,000-record queue each, retry with backoff, chain-head heartbeat every 5 minutes. Never blocks a request.
-  - Started by: `audit_forward.go`
+| Worker | Started by | What |
+|---|---|---|
+| Maintenance | `RunJobs` (`internal/app/jobs.go`) | `maintain()` once at start, then every 10 minutes; daily encrypted backup and pruning when `backups_enabled`; audit retention purge. |
+| Audit chain check | `RunJobs` | One full verification of the audit chain in the background at start (in chunks); status requests then verify only new records. |
+| Download notification outbox | `RunDownloadMail` (`internal/app/mail.go`) | One worker, wakes every second or on `downloadMailWake`; persistent queue in `download_mail_outbox`. |
+| Mail queue | `queueMail` (`internal/app/mailguard.go`) | 4 goroutines reading a 256-slot channel; full queue drops the message with a log line. |
+| Audit forwarding | `audit_forward.go` | One goroutine per configured destination (stdout, syslog, webhook), 10,000-record queue each, retry with backoff, chain-head heartbeat every 5 minutes. Never blocks a request. |
 
 The audit log itself is written **synchronously** in the request (`auditWrite` → `store.AuditAppend`), not by a background writer. See [Audit log](Audit-Log).
 

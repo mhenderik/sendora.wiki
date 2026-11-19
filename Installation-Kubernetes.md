@@ -1,9 +1,9 @@
 Two manifests: a bare minimum to try Sendora, and a hardened production example.
 
-- **[`deploy/kubernetes-minimal.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-minimal.yaml)**
-  - Use: First try: volume, one pod, service, port-forward
-- **[`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml)**
-  - Use: Production starting point: namespace with Pod Security "restricted", own ServiceAccount without token, ConfigMap, Secrets, read-only non-root pod, probes, default-deny NetworkPolicies, optional Ingress
+| Manifest | Use |
+|---|---|
+| [`deploy/kubernetes-minimal.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-minimal.yaml) | First try: volume, one pod, service, port-forward |
+| [`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml) | Production starting point: namespace with Pod Security "restricted", own ServiceAccount without token, ConfigMap, Secrets, read-only non-root pod, probes, default-deny NetworkPolicies, optional Ingress |
 
 Sendora is a **single-instance** application (SQLite): never run more than one replica.
 

@@ -41,17 +41,13 @@ Enter the code on `/setup` together with the administrator's username, name, ema
 
 ### Where to read it
 
-- **Docker**:
-  ```sh
-  docker logs sendora 2>&1 | grep "setup code" | tail -1
-  ```
-- **Docker Compose**:
-  ```sh
-  docker compose logs sendora | grep "setup code" | tail -1
-  ```
-- **Kubernetes, also when Argo CD or Flux deploys it**: `kubectl -n sendora logs deploy/sendora | grep "setup code"`: the log of the running pod, not the Git repository or the ConfigMap
-- **systemd**: `journalctl -u <your unit> | grep "setup code"`
-- **From source**: the terminal where you started `sendora`
+| How you run Sendora | Command |
+|---|---|
+| Docker | `docker logs sendora 2>&1 \| grep "setup code" \| tail -1` |
+| Docker Compose | `docker compose logs sendora \| grep "setup code" \| tail -1` |
+| Kubernetes, also when Argo CD or Flux deploys it | `kubectl -n sendora logs deploy/sendora \| grep "setup code"`: the log of the running pod, not the Git repository or the ConfigMap |
+| systemd | `journalctl -u <your unit> \| grep "setup code"` |
+| From source | the terminal where you started `sendora` |
 
 ### Rules
 
@@ -67,23 +63,21 @@ Until the administrator exists, **anyone who can read the log and open the setup
 
 ## Account types
 
-- **Local account**
-  - How it is created: First-run setup, public registration, or an administrator (Admin → Users)
-  - How it signs in: Username or email address plus password, optionally a second step
-- **Provider account**
-  - How it is created: Automatically at the first sign-in through an external provider (if the provider allows it)
-  - How it signs in: Only through that provider; it has no local password until the user sets one
-- **Guest**
-  - How it is created: Created automatically when someone accepts an upload invitation (see [Sharing-and-Transfers](Sharing-and-Transfers#reverse-shares-and-open-upload-links))
-  - How it signs in: A single-use, limited session for one upload; never a normal sign-in
+| Type | How it is created | How it signs in |
+| --- | --- | --- |
+| **Local account** | First-run setup, public registration, or an administrator (Admin → Users) | Username or email address plus password, optionally a second step |
+| **Provider account** | Automatically at the first sign-in through an external provider (if the provider allows it) | Only through that provider; it has no local password until the user sets one |
+| **Guest** | Created automatically when someone accepts an upload invitation (see [Sharing-and-Transfers](Sharing-and-Transfers#reverse-shares-and-open-upload-links)) | A single-use, limited session for one upload; never a normal sign-in |
 
 Accounts created at first external sign-in are always ordinary users, never administrators.
 
 ## Roles: administrator and auditor
 
-- **User**: Upload, share and manage their own shares
-- **Administrator**: Manage users, settings, providers, backups and branding; read the audit log. **Cannot** see other users' shares
-- **Auditor** (since 0.1.5): Read-only: the [audit log](Audit-Log) (with export and chain status) and the [access review](Compliance-and-Privacy#access-review). Manages nothing
+| Role | Can do |
+| --- | --- |
+| **User** | Upload, share and manage their own shares |
+| **Administrator** | Manage users, settings, providers, backups and branding; read the audit log. **Cannot** see other users' shares |
+| **Auditor** (since 0.1.5) | Read-only: the [audit log](Audit-Log) (with export and chain status) and the [access review](Compliance-and-Privacy#access-review). Manages nothing |
 
 The two roles are mutually exclusive and are assigned under Admin → Users (a step-up confirmation is needed, see [Administrator safeguards](#administrator-safeguards)). Auditors can set up their own second factor, so they are not locked out when two-step verification is required.
 
@@ -98,12 +92,11 @@ Administrators cannot take over another account silently (that would give them a
 
 Public registration (self-registration) is **off by default**. Administrators control it in Admin → Settings:
 
-- **Allow self registration** (default off): Shows the *Register* link on the sign-in page
-  - Key: `allow_self_registration`
-- **Require email verification** (default on): A new account must confirm its address with a code sent by email before it can sign in
-  - Key: `require_email_verification`
-- **Registration domains** (default empty (any domain)): Restricts public registration to the listed email domains
-  - Key: `registration_email_domains`
+| Setting | Key | Default | Effect |
+| --- | --- | --- | --- |
+| Allow self registration | `allow_self_registration` | off | Shows the *Register* link on the sign-in page |
+| Require email verification | `require_email_verification` | on | A new account must confirm its address with a code sent by email before it can sign in |
+| Registration domains | `registration_email_domains` | empty (any domain) | Restricts public registration to the listed email domains |
 
 Registration domains:
 
@@ -139,23 +132,16 @@ Accounts created at first external sign-in get a username derived from the provi
 
 Admin → Security → **Account password policy** applies to **local account passwords**. It is separate from the [share password policy](Sharing-and-Transfers#share-passwords).
 
-- **Minimum length (8–72)** (default 8)
-  - Key: `account_password_min_length`
-- **Require an upper-case letter** (default off)
-  - Key: `account_password_require_upper`
-- **Require a lower-case letter** (default off)
-  - Key: `account_password_require_lower`
-- **Require a digit** (default off)
-  - Key: `account_password_require_digit`
-- **Require a symbol** (default off)
-  - Key: `account_password_require_symbol`
-- **Maximum password age in days (0–365, 0 = never)**
-  - Key: `account_password_max_age_days`
-  - Default: 365 on new installations, 0 on upgraded installations with accounts
-- **Password history (0–24, 0 = no check)** (default 5)
-  - Key: `account_password_history`
-- **Check against Have I Been Pwned** (default off)
-  - Key: `password_breach_check_online`
+| Setting | Key | Default |
+| --- | --- | --- |
+| Minimum length (8–72) | `account_password_min_length` | 8 |
+| Require an upper-case letter | `account_password_require_upper` | off |
+| Require a lower-case letter | `account_password_require_lower` | off |
+| Require a digit | `account_password_require_digit` | off |
+| Require a symbol | `account_password_require_symbol` | off |
+| Maximum password age in days (0–365, 0 = never) | `account_password_max_age_days` | 365 on new installations, 0 on upgraded installations with accounts |
+| Password history (0–24, 0 = no check) | `account_password_history` | 5 |
+| Check against Have I Been Pwned | `password_breach_check_online` | off |
 
 The server enforces the policy everywhere a local password is set:
 
@@ -279,12 +265,10 @@ What the quota does **not** do:
 
 Users are signed out after a period without activity.
 
-- **Admin → Settings → Automatic sign-out** (default 60)
-  - Key: `idle_logout_minutes`
-  - Range: Whole minutes 0–10080 (one week); `0` = never
-- **Admin → Security → Administrator idle sign-out** (default 15)
-  - Key: `admin_idle_logout_minutes`
-  - Range: 0–10080; `0` = same as `idle_logout_minutes`; administrators get the stricter of the two
+| Setting | Key | Default | Range |
+| --- | --- | --- | --- |
+| Admin → Settings → Automatic sign-out | `idle_logout_minutes` | 60 | Whole minutes 0–10080 (one week); `0` = never |
+| Admin → Security → Administrator idle sign-out | `admin_idle_logout_minutes` | 15 | 0–10080; `0` = same as `idle_logout_minutes`; administrators get the stricter of the two |
 
 How it works:
 
@@ -303,9 +287,11 @@ Administrators can add a second sign-in step for **local accounts**. Settings li
 
 ### Methods
 
-- **Authenticator app (TOTP)**: Open standard RFC 6238: HMAC-SHA-1, 6 digits, 30-second steps, ±1 step of clock drift allowed. Works with any authenticator app (Google or Microsoft Authenticator, Authy, 1Password, Bitwarden, Aegis, Apple Passwords). No external service is involved.
-- **Passkeys and security keys (WebAuthn)**: Up to **10** per user: Touch ID, Windows Hello, a phone passkey, YubiKey or another FIDO2 key. The stronger method: it resists phishing sites that relay codes.
-- **Recovery codes**: **10 one-time codes**, shown **once** at enrolment. Work for both methods.
+| Method | Details |
+| --- | --- |
+| **Authenticator app (TOTP)** | Open standard RFC 6238: HMAC-SHA-1, 6 digits, 30-second steps, ±1 step of clock drift allowed. Works with any authenticator app (Google or Microsoft Authenticator, Authy, 1Password, Bitwarden, Aegis, Apple Passwords). No external service is involved. |
+| **Passkeys and security keys (WebAuthn)** | Up to **10** per user: Touch ID, Windows Hello, a phone passkey, YubiKey or another FIDO2 key. The stronger method: it resists phishing sites that relay codes. |
+| **Recovery codes** | **10 one-time codes**, shown **once** at enrolment. Work for both methods. |
 
 Any registered factor satisfies the second step. The TOTP secret and the hashed recovery codes are stored in the encrypted database. SMS and email codes are deliberately **not** offered.
 
@@ -313,11 +299,13 @@ Switch the methods on or off with `mfa_totp_enabled` and `mfa_webauthn_enabled` 
 
 ### Global policy
 
-- **`off`**: MFA is completely disabled: no second step, no enrolment, no reminder, per-user settings ignored. Also the **emergency switch** if everybody is locked out.
-- **`optional` (default on new installations)**: Nobody is forced, but everyone may enrol in Profile → Security.
-- **`admins`**: Required for administrators.
-- **`privileged`**: Required for administrators **and** auditors.
-- **`all`**: Required for every local account.
+| `mfa_policy` | Meaning |
+| --- | --- |
+| `off` | MFA is completely disabled: no second step, no enrolment, no reminder, per-user settings ignored. Also the **emergency switch** if everybody is locked out. |
+| `optional` (default on new installations) | Nobody is forced, but everyone may enrol in Profile → Security. |
+| `admins` | Required for administrators. |
+| `privileged` | Required for administrators **and** auditors. |
+| `all` | Required for every local account. |
 
 A corrupt stored policy fails closed to `all`. Installations upgraded to 0.1.5 keep their stored policy. A required policy applies only to local accounts.
 
@@ -332,13 +320,13 @@ Each user is `inherit` (default), `required` or `exempt`:
 - **required** forces MFA for that account even when the global policy is only `optional`.
 - **exempt** is never forced to enrol, for example a service account. An exempt user who did enrol still has to use the factor. Setting someone to exempt is logged.
 
-Effective result per global policy (rows, bold) and per-user setting (inherit / required / exempt):
-
-- **`off`** · inherit: no MFA · required: no MFA · exempt: no MFA
-- **`optional`** · inherit: optional · required: required · exempt: optional
-- **`admins`** · inherit: required for admins, optional for others · required: required · exempt: not forced
-- **`privileged`** · inherit: required for admins and auditors, optional for others · required: required · exempt: not forced
-- **`all`** · inherit: required · required: required · exempt: not forced
+| Global ↓ / User → | inherit | required | exempt |
+| --- | --- | --- | --- |
+| `off` | no MFA | no MFA | no MFA |
+| `optional` | optional | required | optional |
+| `admins` | required for admins, optional for others | required | not forced |
+| `privileged` | required for admins and auditors, optional for others | required | not forced |
+| `all` | required | required | not forced |
 
 ### Enrolment
 
@@ -384,10 +372,12 @@ Every change to your factors signs out your account's other sessions.
 
 ### Recovery
 
-- **Lost phone or key**: Sign in with a recovery code, then set up a new factor.
-- **A user is locked out completely**: An administrator opens Admin → Users and chooses **reset MFA**. Since 0.1.5 this mails a **24-hour, single-use confirmation link** to the user's verified address; the factors and sessions are removed only when the user confirms, and the user is notified afterwards. Without a verified address (or without SMTP) use the offline reset below.
-- **The only administrator is locked out**: Use the offline reset below.
-- **Everybody is locked out**: Set `mfa_policy` to `off` (for example with `SENDORA_MFA_POLICY=off` in the environment, see [Configuration](Configuration), or directly in the database).
+| Situation | What to do |
+| --- | --- |
+| Lost phone or key | Sign in with a recovery code, then set up a new factor. |
+| A user is locked out completely | An administrator opens Admin → Users and chooses **reset MFA**. Since 0.1.5 this mails a **24-hour, single-use confirmation link** to the user's verified address; the factors and sessions are removed only when the user confirms, and the user is notified afterwards. Without a verified address (or without SMTP) use the offline reset below. |
+| The only administrator is locked out | Use the offline reset below. |
+| Everybody is locked out | Set `mfa_policy` to `off` (for example with `SENDORA_MFA_POLICY=off` in the environment, see [Configuration](Configuration), or directly in the database). |
 
 **Offline MFA reset for one user** (stop Sendora first):
 
@@ -419,11 +409,13 @@ Administrators add providers in **Admin → Login providers → Add provider**. 
 
 Common fields:
 
-- **Name**: Text on the sign-in button
-- **Client ID / Client secret**: From the provider's app registration. Leaving the secret empty when editing keeps the stored secret.
-- **Enabled**: Shows the button and allows sign-in
-- **Create accounts on first login**: If on, an unknown identity gets a new ordinary account. If off, only identities that are already linked can sign in. This is separate from public local registration.
-- **Use verified provider email for new accounts (never auto-link)**: Not for Entra ID. If on and the provider says the address is verified, a **new** account gets that address. If another account already uses the address, the sign-in is refused ("email already has an account; use its existing login").
+| Field | Meaning |
+| --- | --- |
+| Name | Text on the sign-in button |
+| Client ID / Client secret | From the provider's app registration. Leaving the secret empty when editing keeps the stored secret. |
+| Enabled | Shows the button and allows sign-in |
+| Create accounts on first login | If on, an unknown identity gets a new ordinary account. If off, only identities that are already linked can sign in. This is separate from public local registration. |
+| Use verified provider email for new accounts (never auto-link) | Not for Entra ID. If on and the provider says the address is verified, a **new** account gets that address. If another account already uses the address, the sign-in is refused ("email already has an account; use its existing login"). |
 
 Rules that apply to every provider:
 

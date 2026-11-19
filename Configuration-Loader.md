@@ -4,15 +4,11 @@ See also: [Data model: settings and groups](Data-Model-and-Migrations#settings-a
 
 ## Two kinds of configuration
 
-- **Runtime variables (process level, not settings; `serverEnvNames` in `config.go`)**
-  - Read where: `main.go`, `server.go` → `New`, `integrity.go`, `ipban.go`, `admin_allowlist.go`, `audit_forward.go`, `ops.go`
-  - Examples: `HOST`, `PORT`, `DATA_DIR`, `APP_URL`, `JWT_SECRET`, `SENDORA_DB_KEY_FILE`, `SENDORA_DB_INITIALIZE`, `SENDORA_SETUP_CODE`, `SENDORA_TRUSTED_PROXIES`, `SENDORA_FORCE_LOCAL_LOGIN`, `SENDORA_DISABLE_IP_BANS`, `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST`, `SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES`, `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`, `SENDORA_METRICS_TOKEN_FILE`. The retired `SENDORA_LOGGING_ENABLED` and `SENDORA_LOG_RETENTION_HOURS` are accepted and ignored.
-- **Settings (rows in `settings`)**
-  - Read where: `internal/app/config.go` → `applyConfig`
-  - Examples: `SENDORA_SMTP_HOST`, `SENDORA_MFA_POLICY`, ... — one per admin setting
-- **Sign-in providers**
-  - Read where: `config.go` → `applyProviderConfig`
-  - Examples: `SENDORA_PROVIDER_<ID>_<FIELD>`
+| Kind | Read where | Examples |
+|---|---|---|
+| Runtime variables (process level, not settings; `serverEnvNames` in `config.go`) | `main.go`, `server.go` → `New`, `integrity.go`, `ipban.go`, `admin_allowlist.go`, `audit_forward.go`, `ops.go` | `HOST`, `PORT`, `DATA_DIR`, `APP_URL`, `JWT_SECRET`, `SENDORA_DB_KEY_FILE`, `SENDORA_DB_INITIALIZE`, `SENDORA_SETUP_CODE`, `SENDORA_TRUSTED_PROXIES`, `SENDORA_FORCE_LOCAL_LOGIN`, `SENDORA_DISABLE_IP_BANS`, `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST`, `SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES`, `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`, `SENDORA_METRICS_TOKEN_FILE`. The retired `SENDORA_LOGGING_ENABLED` and `SENDORA_LOG_RETENTION_HOURS` are accepted and ignored. |
+| Settings (rows in `settings`) | `internal/app/config.go` → `applyConfig` | `SENDORA_SMTP_HOST`, `SENDORA_MFA_POLICY`, ... — one per admin setting |
+| Sign-in providers | `config.go` → `applyProviderConfig` | `SENDORA_PROVIDER_<ID>_<FIELD>` |
 
 ## When it runs
 
@@ -39,54 +35,20 @@ After loading, `warnConfig` logs unknown `SENDORA_*` variables, local login swit
 
 `internal/app/admin.go` → `normalizeSetting(k, str) (string, error)` runs a chain of validators. Each returns `(owned bool, err error)`: `owned` means "this key is mine"; some normalise the value through a pointer.
 
-- **1**
-  - Validator: `store.ParseQuotaBytes`
-  - File: `internal/store/policy.go`
-  - Keys: `default_storage_quota_bytes`
-- **2**
-  - Validator: `validateShareSetting`
-  - File: `share_policy.go`
-  - Keys: `require_share_password`, `share_password_*`, `allow_preview`
-- **3**
-  - Validator: `validateAccountSetting` (calls `validatePasswordRotationSetting` in `password_rotation.go` first)
-  - File: `account_policy.go`
-  - Keys: `account_password_*` (min length 8–72, `account_password_max_age_days` 0–365, `account_password_history` 0–24)
-- **4**
-  - Validator: `validateBackgroundSetting`
-  - File: `branding_background.go`
-  - Keys: `ui_builtin_background`
-- **5**
-  - Validator: `validateGeneralSetting`
-  - File: `settings_validation.go`
-  - Keys: `boolSettings` (incl. `audit_log_ip`, `audit_forward_stdout`, `audit_forward_syslog_tls`), `intSettings` (ranges; `audit_retention_days` 90–365, `provider_session_max_hours` 1–720 added by `sessions.go`), `application_name`, `application_url` (normalised), `default_language`, `smtp_tls`, `smtp_host`, `smtp_user`, `smtp_from`, `audit_forward_syslog` (`host:port`), `audit_forward_webhook_url` (https, `http://` only for localhost), `ui_background`
-- **6**
-  - Validator: `validateReplyToSetting`
-  - File: `mail.go`
-  - Keys: `smtp_reply_to` (normalised)
-- **7**
-  - Validator: `validateIPBanSetting`
-  - File: `ipban.go`
-  - Keys: `ip_ban_enabled`, `ip_ban_allowlist` (normalised)
-- **8**
-  - Validator: `validateIdleSetting`
-  - File: `idle.go`
-  - Keys: `idle_logout_minutes`
-- **9**
-  - Validator: `validateMFASetting`
-  - File: `mfa.go`
-  - Keys: `mfa_policy` (`off`, `optional`, `admins`, `privileged`, `all`), `mfa_totp_enabled`, `mfa_webauthn_enabled`, `mfa_reminder_days` (0–365)
-- **10**
-  - Validator: `validateAccountSecuritySetting`
-  - File: `stepup.go`
-  - Keys: `notify_new_signin`, `password_breach_check_online`, `terms_acceptance_required`, `admin_stepup_minutes` (1–60), `admin_idle_logout_minutes`, `admin_ip_allowlist` (normalised), `privacy_url`/`terms_url` (https), `terms_version`
-- **11**
-  - Validator: `normalizeLocalLoginSetting`
-  - File: `local_login.go`
-  - Keys: `local_login_enabled`
-- **12**
-  - Validator: `normalizeRegistrationDomains`
-  - File: `registration_domains.go`
-  - Keys: `registration_email_domains`
+| Order | Validator | File | Keys |
+|---|---|---|---|
+| 1 | `store.ParseQuotaBytes` | `internal/store/policy.go` | `default_storage_quota_bytes` |
+| 2 | `validateShareSetting` | `share_policy.go` | `require_share_password`, `share_password_*`, `allow_preview` |
+| 3 | `validateAccountSetting` (calls `validatePasswordRotationSetting` in `password_rotation.go` first) | `account_policy.go` | `account_password_*` (min length 8–72, `account_password_max_age_days` 0–365, `account_password_history` 0–24) |
+| 4 | `validateBackgroundSetting` | `branding_background.go` | `ui_builtin_background` |
+| 5 | `validateGeneralSetting` | `settings_validation.go` | `boolSettings` (incl. `audit_log_ip`, `audit_forward_stdout`, `audit_forward_syslog_tls`), `intSettings` (ranges; `audit_retention_days` 90–365, `provider_session_max_hours` 1–720 added by `sessions.go`), `application_name`, `application_url` (normalised), `default_language`, `smtp_tls`, `smtp_host`, `smtp_user`, `smtp_from`, `audit_forward_syslog` (`host:port`), `audit_forward_webhook_url` (https, `http://` only for localhost), `ui_background` |
+| 6 | `validateReplyToSetting` | `mail.go` | `smtp_reply_to` (normalised) |
+| 7 | `validateIPBanSetting` | `ipban.go` | `ip_ban_enabled`, `ip_ban_allowlist` (normalised) |
+| 8 | `validateIdleSetting` | `idle.go` | `idle_logout_minutes` |
+| 9 | `validateMFASetting` | `mfa.go` | `mfa_policy` (`off`, `optional`, `admins`, `privileged`, `all`), `mfa_totp_enabled`, `mfa_webauthn_enabled`, `mfa_reminder_days` (0–365) |
+| 10 | `validateAccountSecuritySetting` | `stepup.go` | `notify_new_signin`, `password_breach_check_online`, `terms_acceptance_required`, `admin_stepup_minutes` (1–60), `admin_idle_logout_minutes`, `admin_ip_allowlist` (normalised), `privacy_url`/`terms_url` (https), `terms_version` |
+| 11 | `normalizeLocalLoginSetting` | `local_login.go` | `local_login_enabled` |
+| 12 | `normalizeRegistrationDomains` | `registration_domains.go` | `registration_email_domains` |
 
 Keys that no validator owns are stored as given (today only `smtp_pass`). Booleans must be exactly `true`/`false` after step 4; integers use `parseStrictInt` (digits only, inside the range).
 
@@ -114,20 +76,15 @@ The admin API refuses to update or delete managed providers (`providers.go` → 
 
 ## Adding a new setting end to end
 
-- **1. Default**: Add `{"my_key", "<group>", "<default>"}`. `seed` inserts it with `INSERT OR IGNORE` on the next start; existing installs get the default unless a migration inserted another value first (pattern: `migratePasswordPolicy` stores `account_password_max_age_days=0` on installations that already have accounts). Pick the group deliberately (`system`, `ui`, `email`); `SetSetting` would otherwise create it as `system`.
-  - File: `internal/store/store.go` → `defaults`
-- **2. Validation**: Fail closed; return an English message (it is shown to users — see translations below).
-  - File: Existing `validate*Setting` or `boolSettings`/`intSettings` in `settings_validation.go`; or a new `validateXxxSetting(key, val) (owned bool, err error)` called from `normalizeSetting`
-- **3. Reading**: `s.St.Setting`, `SettingBool`, `SettingInt(key, def)` — or a typed helper that falls back to a safe value on corrupt data (pattern: `idleLogoutMinutes`, `mfaGlobal`). Never call it with a transaction or rows open.
-  - File: Handler code
-- **4. Public?**: Only if the SPA needs it before login.
-  - File: `server.go` → `bootstrap`
-- **5. Admin UI**: Add the input with `:disabled="m('my_key')"`; wrap labels in `t('…')`/`tr('…')`, then run `node web/scripts/i18n-keys.mjs` and add the Dutch text to `web/src/i18n/nl.json`.
-  - File: `web/src/views/admin/SettingsView.vue` (or `SecuritySettings.vue` for the Security tab, `Branding.vue`, ...)
-- **6. Docs**: Add a row `SENDORA_MY_KEY` / default / `my_key` to the settings table (and wherever the feature is described).
-  - File: wiki [Configuration](Configuration) and `docs/configuration.md`
-- **7. Tests**: Valid and invalid values via `PUT /api/settings` and via the environment; managed lock.
-  - File: `internal/app/config_test.go`, `admin_hardening_test.go`
+| Step | File | What to do |
+|---|---|---|
+| 1. Default | `internal/store/store.go` → `defaults` | Add `{"my_key", "<group>", "<default>"}`. `seed` inserts it with `INSERT OR IGNORE` on the next start; existing installs get the default unless a migration inserted another value first (pattern: `migratePasswordPolicy` stores `account_password_max_age_days=0` on installations that already have accounts). Pick the group deliberately (`system`, `ui`, `email`); `SetSetting` would otherwise create it as `system`. |
+| 2. Validation | Existing `validate*Setting` or `boolSettings`/`intSettings` in `settings_validation.go`; or a new `validateXxxSetting(key, val) (owned bool, err error)` called from `normalizeSetting` | Fail closed; return an English message (it is shown to users — see translations below). |
+| 3. Reading | Handler code | `s.St.Setting`, `SettingBool`, `SettingInt(key, def)` — or a typed helper that falls back to a safe value on corrupt data (pattern: `idleLogoutMinutes`, `mfaGlobal`). Never call it with a transaction or rows open. |
+| 4. Public? | `server.go` → `bootstrap` | Only if the SPA needs it before login. |
+| 5. Admin UI | `web/src/views/admin/SettingsView.vue` (or `SecuritySettings.vue` for the Security tab, `Branding.vue`, ...) | Add the input with `:disabled="m('my_key')"`; wrap labels in `t('…')`/`tr('…')`, then run `node web/scripts/i18n-keys.mjs` and add the Dutch text to `web/src/i18n/nl.json`. |
+| 6. Docs | wiki [Configuration](Configuration) and `docs/configuration.md` | Add a row `SENDORA_MY_KEY` / default / `my_key` to the settings table (and wherever the feature is described). |
+| 7. Tests | `internal/app/config_test.go`, `admin_hardening_test.go` | Valid and invalid values via `PUT /api/settings` and via the environment; managed lock. |
 
 The environment variable `SENDORA_MY_KEY` works automatically once the key is seeded — no change in `config.go` is needed. Do not pick a key whose variable name collides with a runtime variable (for example a key `trusted_proxies` would capture `SENDORA_TRUSTED_PROXIES`).
 

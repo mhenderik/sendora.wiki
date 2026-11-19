@@ -4,21 +4,13 @@ See also: [Testing](Testing), [Development-Setup](Development-Setup), [Installat
 
 ## Workflows at a glance
 
-- **CI**: dependency audits, tests, image build and smoke test; nothing published
-  - File: [`.github/workflows/ci.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/ci.yml)
-  - Trigger: push to `main`, every pull request; called by the release workflow
-- **Release image**: multi-arch image on `ghcr.io/mhenderik/sendora`, signed, with provenance and SBOM attestations
-  - File: [`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)
-  - Trigger: push of a tag `v*.*.*`, or manual run from the tag
-- **CodeQL**: code scanning for Go and JavaScript
-  - File: [`.github/workflows/codeql.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/codeql.yml)
-  - Trigger: push to `main`, pull requests, weekly
-- **Image scan**: Trivy scan of `:latest`; results in code scanning; fails on a fixable HIGH/CRITICAL finding
-  - File: [`.github/workflows/image-scan.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/image-scan.yml)
-  - Trigger: weekly, manual
-- **Dependabot**: update PRs for Go modules, npm, the digest-pinned base images and the SHA-pinned actions (minor/patch grouped per ecosystem)
-  - File: [`.github/dependabot.yml`](https://github.com/mhenderik/sendora/blob/main/.github/dependabot.yml)
-  - Trigger: weekly
+| Workflow | File | Trigger | Result |
+|---|---|---|---|
+| CI | [`.github/workflows/ci.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/ci.yml) | push to `main`, every pull request; called by the release workflow | dependency audits, tests, image build and smoke test; nothing published |
+| Release image | [`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml) | push of a tag `v*.*.*`, or manual run from the tag | multi-arch image on `ghcr.io/mhenderik/sendora`, signed, with provenance and SBOM attestations |
+| CodeQL | [`.github/workflows/codeql.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/codeql.yml) | push to `main`, pull requests, weekly | code scanning for Go and JavaScript |
+| Image scan | [`.github/workflows/image-scan.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/image-scan.yml) | weekly, manual | Trivy scan of `:latest`; results in code scanning; fails on a fixable HIGH/CRITICAL finding |
+| Dependabot | [`.github/dependabot.yml`](https://github.com/mhenderik/sendora/blob/main/.github/dependabot.yml) | weekly | update PRs for Go modules, npm, the digest-pinned base images and the SHA-pinned actions (minor/patch grouped per ecosystem) |
 
 All workflows start with `permissions: {}` or `contents: read` and grant more per job only where needed (release: `packages: write`, and for the merge job `id-token: write` and `attestations: write`). Every action is pinned to a full commit SHA with the version in a comment; checkouts use `persist-credentials: false`. No personal secrets are used; the registry login uses the workflow's own `GITHUB_TOKEN`. See also [`docs/compliance/VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md`](https://github.com/mhenderik/sendora/blob/main/docs/compliance/VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md).
 
@@ -94,9 +86,11 @@ prepare ──► ci (calls ci.yml for the tag) ──► build (amd64, arm64 na
 3. **build**: one job per platform on a native runner (`ubuntu-24.04` and `ubuntu-24.04-arm`, no QEMU emulation), `build-args: VERSION=<version>` and `REVISION=<commit>` (OCI labels, `-X main.version=...`), pushed by digest. BuildKit provenance/SBOM are off here.
 4. **merge**: creates the multi-arch manifest list with the tags from `docker/metadata-action`:
 
-   - **`type=semver,pattern={{version}}`**: `0.1.5`
-   - **`type=semver,pattern={{major}}.{{minor}}`**: `0.1`
-   - **`type=raw,value=latest,enable=...`**: `latest` (only on a tag push of a non-pre-release)
+   | Tag | Example for `v0.1.5` |
+   |---|---|
+   | `type=semver,pattern={{version}}` | `0.1.5` |
+   | `type=semver,pattern={{major}}.{{minor}}` | `0.1` |
+   | `type=raw,value=latest,enable=...` | `latest` (only on a tag push of a non-pre-release) |
 
    then attaches a **GitHub build-provenance attestation** (`actions/attest-build-provenance`), generates an SPDX SBOM (`anchore/sbom-action`) and attaches it as an **SBOM attestation** (`actions/attest-sbom`), and signs the index digest **keylessly with cosign** (the certificate names `release.yml` and the tag).
 
@@ -128,13 +122,15 @@ Things to know:
 - Database migrations are additive only (`CONTRIBUTING.md`; the one exception is the removal of the old event log in 0.1.5), so upgrades within the same major version must not need manual database work. See [Data-Model-and-Migrations](Data-Model-and-Migrations).
 - The version string appears in:
 
-  - **`main.go`**: `var version = "dev"` (local builds)
-  - **`Dockerfile`**: `ARG VERSION=0.1.5` (default for local `docker build`, in the build and runtime stages)
-  - **release workflow**: from the tag
-  - **`deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml`**: `image: ghcr.io/mhenderik/sendora:0.1.5`
-  - **`deploy/compose/.env.example`**: `SENDORA_VERSION=0.1.5`
-  - **`.github/workflows/release.yml`**: example in the manual-run description
-  - **`docs/quickstart-docker.md`, `docs/quickstart-kubernetes.md` and the wiki installation pages**: example image tags
+  | Place | Value |
+  |---|---|
+  | `main.go` | `var version = "dev"` (local builds) |
+  | `Dockerfile` | `ARG VERSION=0.1.5` (default for local `docker build`, in the build and runtime stages) |
+  | release workflow | from the tag |
+  | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml` | `image: ghcr.io/mhenderik/sendora:0.1.5` |
+  | `deploy/compose/.env.example` | `SENDORA_VERSION=0.1.5` |
+  | `.github/workflows/release.yml` | example in the manual-run description |
+  | `docs/quickstart-docker.md`, `docs/quickstart-kubernetes.md` and the wiki installation pages | example image tags |
 
   The running version is shown in the footer for signed-in users (`/api/users/me` returns `version`, read in `App.vue`) and to administrators under Admin → Statistics (`system.version` in `views/admin/Stats.vue`). It is deliberately not exposed on public pages or endpoints; a test (`TestVersionOnlyForSignedInUsers`) checks this.
 

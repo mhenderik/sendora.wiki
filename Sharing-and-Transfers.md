@@ -43,12 +43,11 @@ A share can be protected with a password. Distribute the password through a sepa
 
 Administrators can set a **share password policy** in Admin → Settings:
 
-- **Require a password on every share** (default off)
-  - Key: `require_share_password`
-- **Minimum length (1–72)** (default 8)
-  - Key: `share_password_min_length`
-- **Require upper-case / lower-case / digit / symbol** (default off)
-  - Key: `share_password_require_upper`, `_lower`, `_digit`, `_symbol`
+| Setting | Key | Default |
+| --- | --- | --- |
+| Require a password on every share | `require_share_password` | off |
+| Minimum length (1–72) | `share_password_min_length` | 8 |
+| Require upper-case / lower-case / digit / symbol | `share_password_require_upper`, `_lower`, `_digit`, `_symbol` | off |
 
 - The server enforces the policy when a share is created. Existing shares keep their passwords.
 - Guest uploads through an upload invitation are exempt.
@@ -64,11 +63,13 @@ How a protected share behaves:
 
 ## Expiry
 
-- **Default expiry (days, 1–3650)** (default 7) · Key: `default_expiry_time`
-- **Maximum expiry (days, 0–3650; `0` = no maximum)** (default 30) · Key: `max_expiry_time`
-- **Warn the owner before expiry (days)** (default 2) · Key: `expiry_warning_days`
-- **Automatically delete files of expired shares** (default on) · Key: `auto_clean_files`
-- **Delete expired files after (days)** (default 7) · Key: `clean_files_days`
+| Setting | Key | Default |
+| --- | --- | --- |
+| Default expiry (days, 1–3650) | `default_expiry_time` | 7 |
+| Maximum expiry (days, 0–3650; `0` = no maximum) | `max_expiry_time` | 30 |
+| Warn the owner before expiry (days) | `expiry_warning_days` | 2 |
+| Automatically delete files of expired shares | `auto_clean_files` | on |
+| Delete expired files after (days) | `clean_files_days` | 7 |
 
 - A new share uses the default expiry unless the uploader chooses another; a longer value is reduced to the maximum.
 - **Change expiry later**: only the owner can set a new absolute expiry date or *never expires* on an existing share, shortening or extending it; an administrator cannot change other users' shares. Non-administrators stay bound by the maximum; *never expires* is only available to them when there is no maximum. (An administrator is exempt from the maximum on their own shares only.)
@@ -131,12 +132,10 @@ A **reverse share** lets someone without an account upload files **to you**. It 
 
 There are two kinds of upload invitation:
 
-- **Personal invitation**
-  - Who can use it: One person; Sendora can email the link to them (with your message, in the chosen language)
-  - Limits: One upload
-- **Open upload link**
-  - Who can use it: Anyone who has the link
-  - Limits: A maximum number of uploads (1–100)
+| Kind | Who can use it | Limits |
+| --- | --- | --- |
+| **Personal invitation** | One person; Sendora can email the link to them (with your message, in the chosen language) | One upload |
+| **Open upload link** | Anyone who has the link | A maximum number of uploads (1–100) |
 
 Both expire after a number of days you choose (1–30, default 7).
 
@@ -197,12 +196,14 @@ API clients may leave out the expected checksums. The server then only records i
 
 ### Upload limits
 
-- **Files per upload**: 5,000
-- **Chunk size (server maximum)**: 64 MiB (the browser uses 8 MiB)
-- **Active uploads per user**: 16 (guests: 1)
-- **Maximum share size (`max_share_size`)**: **2,048 MiB** by default (labelled MB in the interface); `0` = no share-size limit
-- **Share size versus download limit**: A share larger than the per-download snapshot limit (`SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES`, default 16 GiB) is refused with HTTP 413, because it could never be downloaded
-- **Storage quota**: The owner's quota, see [Accounts-and-Authentication](Accounts-and-Authentication#storage-quotas)
+| Limit | Value |
+| --- | --- |
+| Files per upload | 5,000 |
+| Chunk size (server maximum) | 64 MiB (the browser uses 8 MiB) |
+| Active uploads per user | 16 (guests: 1) |
+| Maximum share size (`max_share_size`) | **2,048 MiB** by default (labelled MB in the interface); `0` = no share-size limit |
+| Share size versus download limit | A share larger than the per-download snapshot limit (`SENDORA_VERIFIED_DOWNLOAD_MAX_BYTES`, default 16 GiB) is refused with HTTP 413, because it could never be downloaded |
+| Storage quota | The owner's quota, see [Accounts-and-Authentication](Accounts-and-Authentication#storage-quotas) |
 
 The maximum share size is a per-share limit, separate from the user's storage quota (default 10 GB, stored plus reserved bytes). Neither is a bandwidth limit.
 
@@ -238,9 +239,11 @@ ZIP creation re-checks every stored path, including those from older versions. I
 
 The browser hashes the download as it arrives and reports success only when both the byte count and the checksum match.
 
-- **Supports the File System Access API, secure context (HTTPS)**: Written straight to disk; the file is committed only after verification. Cancel or mismatch aborts the write.
-- **Other browsers**: Kept in memory and saved after verification, up to **128 MiB**
-- **Larger files in other browsers**: Need a supported browser over HTTPS, or an explicitly chosen **unverified native download**
+| Browser situation | Behaviour |
+| --- | --- |
+| Supports the File System Access API, secure context (HTTPS) | Written straight to disk; the file is committed only after verification. Cancel or mismatch aborts the write. |
+| Other browsers | Kept in memory and saved after verification, up to **128 MiB** |
+| Larger files in other browsers | Need a supported browser over HTTPS, or an explicitly chosen **unverified native download** |
 
 The interface never turns a failed verification into a success.
 
@@ -273,13 +276,15 @@ The interface never turns a failed verification into a success.
 
 **Error codes**
 
-- **409**: Source checksum or size mismatch, unsafe ZIP path, or "integrity check failed" (a modified chunk in an encrypted file, also for range, ZIP and preview requests)
-- **416**: Invalid or unsatisfiable `Range` (no slot is taken)
-- **507**: Not enough room in the data directory for the snapshot plus a 64 MiB margin
-- **404**: A file is missing
-- **413**: The download would exceed the snapshot limit
-- **503**: No slot free, storage unavailable or preparation failed
-- **410**: The share has expired or its download limit is reached
+| HTTP status | Meaning |
+| --- | --- |
+| 409 | Source checksum or size mismatch, unsafe ZIP path, or "integrity check failed" (a modified chunk in an encrypted file, also for range, ZIP and preview requests) |
+| 416 | Invalid or unsatisfiable `Range` (no slot is taken) |
+| 507 | Not enough room in the data directory for the snapshot plus a 64 MiB margin |
+| 404 | A file is missing |
+| 413 | The download would exceed the snapshot limit |
+| 503 | No slot free, storage unavailable or preparation failed |
+| 410 | The share has expired or its download limit is reached |
 
 A failure never results in unchecked bytes being served.
 

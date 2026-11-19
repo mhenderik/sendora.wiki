@@ -11,13 +11,15 @@ Two rules apply to every recipe:
 
 Full walkthrough: [Configuration loader → Adding a new setting](Configuration-Loader#adding-a-new-setting-end-to-end). Short version:
 
-1. **`internal/store/store.go` → `defaults`**: `{"my_key", "system", "default"}`
-2. **`internal/app/settings_validation.go` (`boolSettings`/`intSettings`/`validateGeneralSetting`) or a `validateXxxSetting` wired into `normalizeSetting` (`internal/app/admin.go`)**: Validation, fail closed
-3. **Handler code**: Read with `s.St.Setting*` outside transactions; typed helper with a safe fallback
-4. **`internal/app/server.go` → `bootstrap`**: Only if needed before login
-5. **`web/src/views/admin/*.vue`**: Input with `:disabled="m('my_key')"` (managed lock), translated label
-6. **wiki [Configuration](Configuration) and `docs/configuration.md`**: Row in the `SENDORA_*` table
-7. **`internal/app/*_test.go`**: Admin API and environment variable tests
+| # | File | Change |
+|---|---|---|
+| 1 | `internal/store/store.go` → `defaults` | `{"my_key", "system", "default"}` |
+| 2 | `internal/app/settings_validation.go` (`boolSettings`/`intSettings`/`validateGeneralSetting`) or a `validateXxxSetting` wired into `normalizeSetting` (`internal/app/admin.go`) | Validation, fail closed |
+| 3 | Handler code | Read with `s.St.Setting*` outside transactions; typed helper with a safe fallback |
+| 4 | `internal/app/server.go` → `bootstrap` | Only if needed before login |
+| 5 | `web/src/views/admin/*.vue` | Input with `:disabled="m('my_key')"` (managed lock), translated label |
+| 6 | wiki [Configuration](Configuration) and `docs/configuration.md` | Row in the `SENDORA_*` table |
+| 7 | `internal/app/*_test.go` | Admin API and environment variable tests |
 
 `SENDORA_MY_KEY` and `SENDORA_MY_KEY_FILE` work automatically once the key is seeded.
 
@@ -95,15 +97,17 @@ Never drop, rename or retype a column, and never create tables outside `internal
 
 Everything is in `internal/app/providers.go` unless noted.
 
-1. **`validProvider`**: Accept the new `type` and validate its fields (pattern: `normalizeEntra` in `entra.go`). The error text lists the allowed types.
-2. **`oauthConfig`**: Endpoints and scopes. OIDC-compatible providers only need an issuer; plain OAuth2 ones set `cfg.Endpoint` and return `op == nil` (like `github`).
-3. **`oidcStart`**: Nonce is only added for OIDC types (`p.Type != "github"`); extend the condition.
-4. **`oidcCallback`**: Build an `extIdentity{Sub, Email, EmailVerified, Name, Username}`. `Sub` must be a stable, non-reassignable ID (Entra uses `<tenant>:<oid>`). Only set `EmailVerified` if the provider guarantees it.
-5. **`resolveExternalUser`**: Usually unchanged. Linking is by subject only; email is only used when `trust_email` is on and verified.
-6. **`internal/app/config.go`**: `providerFields` if the type needs a new field; `applyProviderConfig` mapping.
-7. **Frontend**: `web/src/views/admin/Providers.vue` form and icon; login button in `web/src/views/Login.vue`.
-8. **Docs**: [Accounts and authentication](Accounts-and-Authentication), provider table in `docs/configuration.md`.
-9. **Tests**: `entra_test.go` shows how identities are tested without network access.
+| # | Where | Change |
+|---|---|---|
+| 1 | `validProvider` | Accept the new `type` and validate its fields (pattern: `normalizeEntra` in `entra.go`). The error text lists the allowed types. |
+| 2 | `oauthConfig` | Endpoints and scopes. OIDC-compatible providers only need an issuer; plain OAuth2 ones set `cfg.Endpoint` and return `op == nil` (like `github`). |
+| 3 | `oidcStart` | Nonce is only added for OIDC types (`p.Type != "github"`); extend the condition. |
+| 4 | `oidcCallback` | Build an `extIdentity{Sub, Email, EmailVerified, Name, Username}`. `Sub` must be a stable, non-reassignable ID (Entra uses `<tenant>:<oid>`). Only set `EmailVerified` if the provider guarantees it. |
+| 5 | `resolveExternalUser` | Usually unchanged. Linking is by subject only; email is only used when `trust_email` is on and verified. |
+| 6 | `internal/app/config.go` | `providerFields` if the type needs a new field; `applyProviderConfig` mapping. |
+| 7 | Frontend | `web/src/views/admin/Providers.vue` form and icon; login button in `web/src/views/Login.vue`. |
+| 8 | Docs | [Accounts and authentication](Accounts-and-Authentication), provider table in `docs/configuration.md`. |
+| 9 | Tests | `entra_test.go` shows how identities are tested without network access. |
 
 Do not add network calls to other third parties (CONTRIBUTING rule).
 

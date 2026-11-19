@@ -6,21 +6,13 @@ See also: [Frontend-Architecture](Frontend-Architecture), [Mail-and-Background-J
 
 There are two independent translation systems:
 
-- **Key**
-  - Interface (menus, buttons, error messages): the English text itself
-  - Email templates: mail event + language code
-- **Bundled languages**
-  - Interface (menus, buttons, error messages): en, nl, de, fr, es (in the frontend bundle)
-  - Email templates: en, nl, de, fr, es (`MailLanguages` in `internal/store/mail_defaults.go`)
-- **Runtime additions**
-  - Interface (menus, buttons, error messages): Admin → Languages, JSON import, stored in table `ui_translations`
-  - Email templates: Admin → Email templates, JSON bundle import, stored as settings rows
-- **Lookup**
-  - Interface (menus, buttons, error messages): in the browser
-  - Email templates: in Go when a mail is sent
-- **Limit**
-  - Interface (menus, buttons, error messages): 32 stored dictionaries
-  - Email templates: 32 email languages
+| | Interface (menus, buttons, error messages) | Email templates |
+|---|---|---|
+| Key | the English text itself | mail event + language code |
+| Bundled languages | en, nl, de, fr, es (in the frontend bundle) | en, nl, de, fr, es (`MailLanguages` in `internal/store/mail_defaults.go`) |
+| Runtime additions | Admin → Languages, JSON import, stored in table `ui_translations` | Admin → Email templates, JSON bundle import, stored as settings rows |
+| Lookup | in the browser | in Go when a mail is sent |
+| Limit | 32 stored dictionaries | 32 email languages |
 
 A user's interface language (`ui_language`) and email language are separate preferences.
 
@@ -37,14 +29,12 @@ There are no symbolic ids. If no translation exists, the English key is shown. C
 
 ### Helpers
 
-- **`t(key, vars)`**: Translate now. Use in templates and Vue code. `{name}` placeholders are replaced from `vars`.
-  - File: [`web/src/i18n/index.js`](https://github.com/mhenderik/sendora/blob/main/web/src/i18n/index.js)
-- **`tr(key)`**: No-op marker: returns the key unchanged. Use for strings stored now and translated later with `t(value)` (labels in data arrays, phase texts, error keys returned by helpers).
-  - File: [`web/src/i18n/mark.mjs`](https://github.com/mhenderik/sendora/blob/main/web/src/i18n/mark.mjs)
-- **`terr(key)`**: `new Error(<translated key>)`: an error whose message is translated at throw time. Use in helper modules.
-  - File: `mark.mjs`
-- **`translateMessage(s)`**: Used by `ApiError` in `api.js` to translate server error strings.
-  - File: `mark.mjs`
+| Helper | File | Use |
+|---|---|---|
+| `t(key, vars)` | [`web/src/i18n/index.js`](https://github.com/mhenderik/sendora/blob/main/web/src/i18n/index.js) | Translate now. Use in templates and Vue code. `{name}` placeholders are replaced from `vars`. |
+| `tr(key)` | [`web/src/i18n/mark.mjs`](https://github.com/mhenderik/sendora/blob/main/web/src/i18n/mark.mjs) | No-op marker: returns the key unchanged. Use for strings stored now and translated later with `t(value)` (labels in data arrays, phase texts, error keys returned by helpers). |
+| `terr(key)` | `mark.mjs` | `new Error(<translated key>)`: an error whose message is translated at throw time. Use in helper modules. |
+| `translateMessage(s)` | `mark.mjs` | Used by `ApiError` in `api.js` to translate server error strings. |
 
 `mark.mjs` has no Vue dependency, so helper modules and Node tests can import it. Until `i18n/index.js` calls `setTranslator(key => t(key))`, the translator is the identity function (messages stay English in Node tests).
 
@@ -93,12 +83,11 @@ Go handlers return English errors with `jerr(w, code, "message")` (`internal/app
 
 [`web/src/i18n/server-messages.json`](https://github.com/mhenderik/sendora/blob/main/web/src/i18n/server-messages.json) is maintained **by hand** (no generator, no Go test that compares it with the code):
 
-- **`static`**: fixed messages, e.g. `"storage quota exceeded"`
-  - Used by: Dutch completeness test, Languages.vue, server key check
-- **`dynamic`**: `fmt` format strings, e.g. `"password must be at least %d characters"`
-  - Used by: Languages.vue and the server key check (so translators may supply them); the custom-translations test
-- **`alreadyTranslated`**: subset of `static`; informational only
-  - Used by: not read by any code
+| Section | Content | Used by |
+|---|---|---|
+| `static` | fixed messages, e.g. `"storage quota exceeded"` | Dutch completeness test, Languages.vue, server key check |
+| `dynamic` | `fmt` format strings, e.g. `"password must be at least %d characters"` | Languages.vue and the server key check (so translators may supply them); the custom-translations test |
+| `alreadyTranslated` | subset of `static`; informational only | not read by any code |
 
 Messages with values arrive filled in (`password must be at least 12 characters`). The translator first tries an exact match; if that fails, `translateDynamic` in [`web/src/i18n/mark.mjs`](https://github.com/mhenderik/sendora/blob/main/web/src/i18n/mark.mjs) matches the message against the `dynamic` patterns, translates the pattern and puts the values back per verb type (`%s`, `%d`, …) in their original order, so a translation may reorder them. Tested in `web/src/dynamic-messages.test.mjs`.
 
@@ -106,11 +95,13 @@ Server-side placeholder syntax `%s %d %q %v %w` is treated like `{name}` by the 
 
 ### Bundled dictionaries
 
-- **`web/src/i18n/nl.json`**: Dutch, **complete** (enforced by test)
-- **`web/src/i18n/de.json`, `fr.json`, `es.json`**: partial on purpose; missing texts fall back to English
-- **`web/src/i18n/languages-admin.json`**: texts of the Languages admin screen, per language (`{ "nl": {...}, "de": {...} }`), merged over the language file by `merge()` in `i18n/index.js`
-- **`web/src/i18n/keys.json`**: generated, see above
-- **`web/src/i18n/server-messages.json`**: hand-maintained, see above
+| File | Content |
+|---|---|
+| `web/src/i18n/nl.json` | Dutch, **complete** (enforced by test) |
+| `web/src/i18n/de.json`, `fr.json`, `es.json` | partial on purpose; missing texts fall back to English |
+| `web/src/i18n/languages-admin.json` | texts of the Languages admin screen, per language (`{ "nl": {...}, "de": {...} }`), merged over the language file by `merge()` in `i18n/index.js` |
+| `web/src/i18n/keys.json` | generated, see above |
+| `web/src/i18n/server-messages.json` | hand-maintained, see above |
 
 The bundled language list is defined twice and must stay in sync: `builtinLanguages` in `i18n/index.js` and `BuiltinUILanguages` in `internal/store/ui_languages.go`.
 
@@ -118,10 +109,12 @@ The bundled language list is defined twice and must stay in sync: `builtinLangua
 
 Run with `node --test web/src/*.test.mjs`:
 
-- **`keys.json matches the keys found in the sources`**: you ran the extractor
-- **`nl: every key is translated`**: every key in `keys.json` **and** `server-messages.json` → `static` has a non-empty Dutch text in `nl.json` + `languages-admin.json` → `nl`
-- **`<lang>: placeholders match the English text`**: for nl, de, fr, es every `{name}` placeholder set equals the key's
-- **`custom-translations examples are valid`**: see [custom-translations](#the-custom-translations-folder)
+| Test | Checks |
+|---|---|
+| `keys.json matches the keys found in the sources` | you ran the extractor |
+| `nl: every key is translated` | every key in `keys.json` **and** `server-messages.json` → `static` has a non-empty Dutch text in `nl.json` + `languages-admin.json` → `nl` |
+| `<lang>: placeholders match the English text` | for nl, de, fr, es every `{name}` placeholder set equals the key's |
+| `custom-translations examples are valid` | see [custom-translations](#the-custom-translations-folder) |
 
 `dynamic` server messages are not part of the Dutch completeness check.
 
@@ -129,24 +122,14 @@ Run with `node --test web/src/*.test.mjs`:
 
 Endpoints (registered in `Router()`, `internal/app/server.go`):
 
-- **`GET /api/ui-languages`**
-  - Access: admin
-  - Handler: `listUILanguages` (built-ins plus stored, key counts)
-- **`GET /api/ui-languages/{code}/export`**
-  - Access: admin
-  - Handler: `exportUILanguage` (stored overrides only)
-- **`POST /api/ui-languages`**
-  - Access: admin
-  - Handler: `importUILanguage` (replaces the stored dictionary atomically)
-- **`DELETE /api/ui-languages/{code}`**
-  - Access: admin
-  - Handler: `deleteUILanguage` (custom language removed; built-in reset to bundled)
-- **`GET /api/i18n/languages`**
-  - Access: public, `max-age=60`
-  - Handler: `publicUILanguages` (code and name only)
-- **`GET /api/i18n/{code}`**
-  - Access: public, ETag, `max-age=60, must-revalidate`
-  - Handler: `publicUIDictionary`
+| Method and path | Access | Handler |
+|---|---|---|
+| `GET /api/ui-languages` | admin | `listUILanguages` (built-ins plus stored, key counts) |
+| `GET /api/ui-languages/{code}/export` | admin | `exportUILanguage` (stored overrides only) |
+| `POST /api/ui-languages` | admin | `importUILanguage` (replaces the stored dictionary atomically) |
+| `DELETE /api/ui-languages/{code}` | admin | `deleteUILanguage` (custom language removed; built-in reset to bundled) |
+| `GET /api/i18n/languages` | public, `max-age=60` | `publicUILanguages` (code and name only) |
+| `GET /api/i18n/{code}` | public, ETag, `max-age=60, must-revalidate` | `publicUIDictionary` |
 
 File format:
 
@@ -156,27 +139,15 @@ File format:
 
 Validation, implemented twice (server authoritative, browser for early feedback):
 
-- **Body size**
-  - Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`): 1 MiB (`uiMaxBodyBytes`; 413 "file too large")
-  - Browser (`web/src/ui-language.mjs`): `LIMITS.fileBytes`
-- **Code syntax**
-  - Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`): `^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$`, max 24 chars (`ValidUICodeSyntax` = `ValidMailCode`)
-  - Browser (`web/src/ui-language.mjs`): `CODE_PATTERN`
-- **Name**
-  - Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`): 1–80 bytes, trimmed, no control or format characters; ignored for built-in codes (built-in name used)
-  - Browser (`web/src/ui-language.mjs`): `validName`
-- **Keys**
-  - Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`): at most 3000 (`uiMaxKeys`); every key must be in `keys.json` ∪ `static` ∪ `dynamic`
-  - Browser (`web/src/ui-language.mjs`): same set in `Languages.vue`
-- **Value**
-  - Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`): at most 2000 bytes, valid UTF-8, no control characters except `\n` `\t`, no format characters except ZWNJ/ZWJ
-  - Browser (`web/src/ui-language.mjs`): `validValue`
-- **Placeholders**
-  - Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`): same multiset of `{name}` / `%s %d %q %v %w`
-  - Browser (`web/src/ui-language.mjs`): `samePlaceholders`
-- **Languages**
-  - Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`): at most 32 stored dictionaries (`MaxUILanguages`; 409 "too many languages")
-  - Browser (`web/src/ui-language.mjs`): `LIMITS.languages`
+| Rule | Server (`internal/app/ui_languages.go`, `internal/store/ui_languages.go`) | Browser (`web/src/ui-language.mjs`) |
+|---|---|---|
+| Body size | 1 MiB (`uiMaxBodyBytes`; 413 "file too large") | `LIMITS.fileBytes` |
+| Code syntax | `^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$`, max 24 chars (`ValidUICodeSyntax` = `ValidMailCode`) | `CODE_PATTERN` |
+| Name | 1–80 bytes, trimmed, no control or format characters; ignored for built-in codes (built-in name used) | `validName` |
+| Keys | at most 3000 (`uiMaxKeys`); every key must be in `keys.json` ∪ `static` ∪ `dynamic` | same set in `Languages.vue` |
+| Value | at most 2000 bytes, valid UTF-8, no control characters except `\n` `\t`, no format characters except ZWNJ/ZWJ | `validValue` |
+| Placeholders | same multiset of `{name}` / `%s %d %q %v %w` | `samePlaceholders` |
+| Languages | at most 32 stored dictionaries (`MaxUILanguages`; 409 "too many languages") | `LIMITS.languages` |
 
 Values are only ever rendered as text (no `v-html`), so a translation cannot inject markup. Imports and deletions are written to the audit log with counts only (`ui_language_imported`, `ui_language_deleted`).
 

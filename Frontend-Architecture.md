@@ -4,21 +4,13 @@ See also: [Development-Setup](Development-Setup), [Internationalisation](Interna
 
 ## Stack in one table
 
-- **Framework**
-  - Value: Vue 3 (`<script setup>` SFCs), Vue Router 4
-  - Source: [`web/package.json`](https://github.com/mhenderik/sendora/blob/main/web/package.json)
-- **Build**
-  - Value: Vite 6 + `@vitejs/plugin-vue`
-  - Source: [`web/vite.config.js`](https://github.com/mhenderik/sendora/blob/main/web/vite.config.js)
-- **State**
-  - Value: plain `reactive()` / `ref()` modules, no Pinia/Vuex
-  - Source: `api.js`, `state.js`, `i18n/index.js`
-- **Other runtime dependencies**
-  - Value: none (QR encoder, SHA-256 and i18n are hand-written)
-  - Source: `qr.mjs`, `checksum.js`, `i18n/`
-- **Served by**
-  - Value: the Go binary (`//go:embed all:web/dist`, `spa()` in `internal/app/server.go`)
-  - Source: [`main.go`](https://github.com/mhenderik/sendora/blob/main/main.go)
+| Item | Value | Source |
+|---|---|---|
+| Framework | Vue 3 (`<script setup>` SFCs), Vue Router 4 | [`web/package.json`](https://github.com/mhenderik/sendora/blob/main/web/package.json) |
+| Build | Vite 6 + `@vitejs/plugin-vue` | [`web/vite.config.js`](https://github.com/mhenderik/sendora/blob/main/web/vite.config.js) |
+| State | plain `reactive()` / `ref()` modules, no Pinia/Vuex | `api.js`, `state.js`, `i18n/index.js` |
+| Other runtime dependencies | none (QR encoder, SHA-256 and i18n are hand-written) | `qr.mjs`, `checksum.js`, `i18n/` |
+| Served by | the Go binary (`//go:embed all:web/dist`, `spa()` in `internal/app/server.go`) | [`main.go`](https://github.com/mhenderik/sendora/blob/main/main.go) |
 
 No new runtime dependency should be added lightly: the project rule is "no new network calls to third parties" (`CONTRIBUTING.md`), and the CSP only allows `'self'`.
 
@@ -71,30 +63,16 @@ The app is mounted only after **both** the public bootstrap data and an attempt 
 
 [`router.js`](https://github.com/mhenderik/sendora/blob/main/web/src/router.js) uses HTML5 history mode; the Go `spa()` handler returns `index.html` for unknown non-API paths. All views are lazy-loaded (`() => import(...)`), so each becomes its own chunk under `assets/`.
 
-- **`/`**
-  - View: `Upload.vue`
-  - meta: `auth`
-- **`/login`, `/setup`, `/register`, `/forgot-password`, `/reset-password/:token`, `/mfa-reset/:token`**
-  - View: public pages (`MfaResetConfirm.vue` confirms an administrator's MFA reset request)
-  - meta: `public` on the email-link pages
-- **`/share/:id`**
-  - View: `Share.vue` (recipient page)
-  - meta: `public`
-- **`/invite/:token`**
-  - View: `Invite.vue` (reverse share)
-  - meta: —
-- **`/shares`, `/profile`**
-  - View: `MyShares.vue`, `Profile.vue`
-  - meta: `auth`
-- **`/audit`, `/access-review`**
-  - View: `Audit.vue`, `admin/AccessReview.vue` (also for auditors)
-  - meta: `auth`, `auditor`
-- **`/admin/*`**
-  - View: `admin/Admin.vue` with child tabs; `/admin/logs` is the same `Audit.vue`
-  - meta: `auth`, `admin`
-- **anything else**
-  - View: redirect to `/`
-  - meta: —
+| Path | View | meta |
+|---|---|---|
+| `/` | `Upload.vue` | `auth` |
+| `/login`, `/setup`, `/register`, `/forgot-password`, `/reset-password/:token`, `/mfa-reset/:token` | public pages (`MfaResetConfirm.vue` confirms an administrator's MFA reset request) | `public` on the email-link pages |
+| `/share/:id` | `Share.vue` (recipient page) | `public` |
+| `/invite/:token` | `Invite.vue` (reverse share) | — |
+| `/shares`, `/profile` | `MyShares.vue`, `Profile.vue` | `auth` |
+| `/audit`, `/access-review` | `Audit.vue`, `admin/AccessReview.vue` (also for auditors) | `auth`, `auditor` |
+| `/admin/*` | `admin/Admin.vue` with child tabs; `/admin/logs` is the same `Audit.vue` | `auth`, `admin` |
+| anything else | redirect to `/` | — |
 
 The single `beforeEach` guard, in order:
 
@@ -111,12 +89,14 @@ The guard is **convenience only**. Every API endpoint enforces authentication an
 
 [`state.js`](https://github.com/mhenderik/sendora/blob/main/web/src/state.js) exports:
 
-- **`app` (`reactive`)**: `boot` (from `GET /api/bootstrap`), active `theme`, uploaded `backgrounds`
-- **`loadBoot()`**: Fetches in parallel `/bootstrap`, `/themes/active`, `/backgrounds`, `/auth/email-languages`; then `loadLanguageList()`, theme, title, favicon, default language
-- **`applyTheme(th)`**: Writes theme colours to CSS variables on `<html>`
-- **`contrastText(color)`**: Picks `#000000` or `#ffffff` for best WCAG contrast against an accent
-- **`emailLanguages`**: Code → name map for email language pickers
-- **`pageTitle` (`ref`)**: Per-page title prefix (upload progress, share name)
+| Export | Purpose |
+|---|---|
+| `app` (`reactive`) | `boot` (from `GET /api/bootstrap`), active `theme`, uploaded `backgrounds` |
+| `loadBoot()` | Fetches in parallel `/bootstrap`, `/themes/active`, `/backgrounds`, `/auth/email-languages`; then `loadLanguageList()`, theme, title, favicon, default language |
+| `applyTheme(th)` | Writes theme colours to CSS variables on `<html>` |
+| `contrastText(color)` | Picks `#000000` or `#ffffff` for best WCAG contrast against an accent |
+| `emailLanguages` | Code → name map for email language pickers |
+| `pageTitle` (`ref`) | Per-page title prefix (upload progress, share name) |
 
 Favicon handling: with `boot.has_favicon` all `<link rel=icon>` from `index.html` are removed and `/api/branding/favicon?v=<timestamp>` is added; without it, a previously added custom icon is removed and `/favicon.svg` restored if nothing is left. `loadBoot()` can be called again after a Branding change.
 
@@ -136,15 +116,17 @@ There are no automatic retries for network errors in `api()`; the upload code ha
 
 ## Views
 
-- **`Upload.vue`**: Drag-and-drop / picker, uploads through `uploader.js`, share options
-- **`MyShares.vue`**: Own shares: edit, add files (`uploadAll(..., { share_id })`), QR codes
-- **`Share.vue`**: Recipient page: password, preview, verified or native download (`download.js`)
-- **`Login.vue`, `Register.vue`, `Forgot.vue`, `Reset.vue`, `Setup.vue`, `Invite.vue`**: Account flows
-- **`Profile.vue`**: Own account, password (last changed / expires), MFA (`components/MfaSecurity.vue`), sessions (`SessionsCard.vue`), data export and account deletion (`DataExportCard.vue`)
-- **`Audit.vue`**: Audit log for auditors and administrators: word search, filters, paging, CSV/JSONL export, chain status (`audit-view.mjs`)
-- **`MfaResetConfirm.vue`**: Confirms an MFA reset requested by an administrator
-- **`admin/Admin.vue`**: Tab bar + nested `<router-view />`
-- **`admin/*.vue`**: `Stats`, `Users` (with `components/UserAccessActions.vue`: disable/enable, sign out everywhere, reset link, MFA reset, erase, rotation exemption), `AccessReview`, `SettingsView`, `Branding`, `Themes`, `Providers`, `Emails`, `Security` (IP bans plus `SecuritySettings.vue`: two-step verification, account password policy, sessions, audit log and forwarding, administrator network restriction), `Languages`, `Backups`; the "Audit log" tab is `Audit.vue`
+| File | Page |
+|---|---|
+| `Upload.vue` | Drag-and-drop / picker, uploads through `uploader.js`, share options |
+| `MyShares.vue` | Own shares: edit, add files (`uploadAll(..., { share_id })`), QR codes |
+| `Share.vue` | Recipient page: password, preview, verified or native download (`download.js`) |
+| `Login.vue`, `Register.vue`, `Forgot.vue`, `Reset.vue`, `Setup.vue`, `Invite.vue` | Account flows |
+| `Profile.vue` | Own account, password (last changed / expires), MFA (`components/MfaSecurity.vue`), sessions (`SessionsCard.vue`), data export and account deletion (`DataExportCard.vue`) |
+| `Audit.vue` | Audit log for auditors and administrators: word search, filters, paging, CSV/JSONL export, chain status (`audit-view.mjs`) |
+| `MfaResetConfirm.vue` | Confirms an MFA reset requested by an administrator |
+| `admin/Admin.vue` | Tab bar + nested `<router-view />` |
+| `admin/*.vue` | `Stats`, `Users` (with `components/UserAccessActions.vue`: disable/enable, sign out everywhere, reset link, MFA reset, erase, rotation exemption), `AccessReview`, `SettingsView`, `Branding`, `Themes`, `Providers`, `Emails`, `Security` (IP bans plus `SecuritySettings.vue`: two-step verification, account password policy, sessions, audit log and forwarding, administrator network restriction), `Languages`, `Backups`; the "Audit log" tab is `Audit.vue` |
 
 Components: `QrCode.vue` (SVG QR code + download), `PasswordHints.vue` (live password policy hints, uses `sharepolicy.mjs`), `MfaSecurity.vue` (TOTP, recovery codes, passkeys; uses `mfa.mjs`).
 

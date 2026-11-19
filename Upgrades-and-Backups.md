@@ -27,13 +27,15 @@ This page is for administrators. For the database schema and migrations see [Dat
 
 All state lives in `DATA_DIR` (in the container: `/data`). Accounts survive restarts and upgrades as long as the same data directory is kept.
 
-- **`sendora.db`**: The SQLCipher-encrypted database: accounts, bcrypt password hashes, settings, provider links and secrets, share and file metadata, tokens, download history, mail queue, audit log
-- **`sendora.db-wal`, `sendora.db-shm`**: SQLite write-ahead log and coordination files, when present
-- **`shares/<share id>/`**: The published files, one folder per share
-- **`uploads/`**: Parts of uploads that are not finished yet
-- **`branding/`, `backgrounds/`**: Uploaded logo, favicon and background images
-- **`backups/`**: Database-only backups (manual, automatic, pre-import), plus temporary `.pending-*` and `.import-*` files while a backup or import is being prepared
-- **`.verified-download-*`**: Private temporary download snapshots, removed after serving or at the next start after a crash
+| Path | Contents |
+| --- | --- |
+| `sendora.db` | The SQLCipher-encrypted database: accounts, bcrypt password hashes, settings, provider links and secrets, share and file metadata, tokens, download history, mail queue, audit log |
+| `sendora.db-wal`, `sendora.db-shm` | SQLite write-ahead log and coordination files, when present |
+| `shares/<share id>/` | The published files, one folder per share |
+| `uploads/` | Parts of uploads that are not finished yet |
+| `branding/`, `backgrounds/` | Uploaded logo, favicon and background images |
+| `backups/` | Database-only backups (manual, automatic, pre-import), plus temporary `.pending-*` and `.import-*` files while a backup or import is being prepared |
+| `.verified-download-*` | Private temporary download snapshots, removed after serving or at the next start after a crash |
 
 Sendora creates its main directories with mode `0700` and the database and managed files with mode `0600` where it can.
 
@@ -65,12 +67,14 @@ Use volume or disk encryption and restricted access for the whole data directory
 
 ## What to back up
 
-- **Accounts, settings, shares metadata** · Built-in database backup: yes · Full backup: yes
-- **Shared files (`shares/`)** · Built-in database backup: **no** · Full backup: yes
-- **Upload parts (`uploads/`)** · Built-in database backup: no · Full backup: yes (optional)
-- **Branding and backgrounds** · Built-in database backup: **no** · Full backup: yes
-- **Database key** · Built-in database backup: no · Full backup: no: back up separately
-- **External `JWT_SECRET`, deployment configuration** · Built-in database backup: no · Full backup: no: back up separately
+| Item | Built-in database backup | Full backup |
+| --- | --- | --- |
+| Accounts, settings, shares metadata | yes | yes |
+| Shared files (`shares/`) | **no** | yes |
+| Upload parts (`uploads/`) | no | yes (optional) |
+| Branding and backgrounds | **no** | yes |
+| Database key | no | no: back up separately |
+| External `JWT_SECRET`, deployment configuration | no | no: back up separately |
 
 A database restored without the matching files restores sign-ins but leaves old shares undownloadable.
 
@@ -178,13 +182,15 @@ The review shows the number of users, administrators, shares and files, warnings
 
 Some default maintenance is destructive. Review it before you rely on the data directory as an archive.
 
-- **Unfinished upload sessions** · When: older than 24 hours · Setting: fixed
-- **Files of expired shares** · When: `clean_files_days` after expiry (default 7) · Setting: `auto_clean_files` (default on), `clean_files_days`
-- **Download history** · When: older than 90 days · Setting: fixed
-- **Never-confirmed self-registrations** · When: after 48 hours · Setting: fixed
-- **Audit log records** · When: after the retention period (90–365 days, default 90) · Setting: `audit_retention_days`
-- **Expired or used MFA-reset requests** · When: automatically · Setting: fixed
-- **Sessions (refresh tokens)** · When: at sign-out or expiry (at most 30 days) · Setting: fixed
+| What | When | Setting |
+| --- | --- | --- |
+| Unfinished upload sessions | older than 24 hours | fixed |
+| Files of expired shares | `clean_files_days` after expiry (default 7) | `auto_clean_files` (default on), `clean_files_days` |
+| Download history | older than 90 days | fixed |
+| Never-confirmed self-registrations | after 48 hours | fixed |
+| Audit log records | after the retention period (90–365 days, default 90) | `audit_retention_days` |
+| Expired or used MFA-reset requests | automatically | fixed |
+| Sessions (refresh tokens) | at sign-out or expiry (at most 30 days) | fixed |
 
 ## Offline plaintext-to-SQLCipher migration
 
@@ -312,14 +318,16 @@ Read the [0.1.5 changelog](https://github.com/mhenderik/sendora/blob/main/CHANGE
 
 `sendora-db` is the offline database tool. Stop Sendora before using it. `-key-file` defaults to the `SENDORA_DB_KEY_FILE` environment variable.
 
-- **`keygen -key-file <path>`**: Create a new random 32-byte key file (mode 0600; refuses to overwrite)
-- **`backup -source <db> -destination <new> [-key-file]`**: Verified encrypted copy with the same key
-- **`verify -source <db> [-key-file]`**: Check an encrypted database; prints row counts as JSON
-- **`verify -plaintext -source <db>`**: Check a legacy plaintext database
-- **`snapshot-plaintext -source <db> -destination <new>`**: Verified standalone copy of a legacy plaintext database
-- **`migrate -source <plaintext db> -destination <new> [-key-file]`**: Encrypted export of a plaintext database
-- **`verify-files -source <db> -data-dir <dir> [-key-file] [-json] [-all] [-names] [-progress]`**: Check every stored share file (header, size, file ID, chunk tags, SHA-256) and list orphans; problems only unless `-all`; `-json` writes JSON Lines; exit status non-zero on any problem (see [Encryption](Encryption#verify-it-yourself))
-- **`audit-verify -source <db> [-key-file] [-json]`**: Verify the audit-log chain; exit status non-zero on a break (see [Audit log](Audit-Log#tamper-evidence-and-verification))
-- **`mfa-reset -source <db> -user <name> [-key-file]`**: Remove all two-step factors and sessions of one user (see [Accounts-and-Authentication](Accounts-and-Authentication#recovery))
+| Command | Purpose |
+| --- | --- |
+| `keygen -key-file <path>` | Create a new random 32-byte key file (mode 0600; refuses to overwrite) |
+| `backup -source <db> -destination <new> [-key-file]` | Verified encrypted copy with the same key |
+| `verify -source <db> [-key-file]` | Check an encrypted database; prints row counts as JSON |
+| `verify -plaintext -source <db>` | Check a legacy plaintext database |
+| `snapshot-plaintext -source <db> -destination <new>` | Verified standalone copy of a legacy plaintext database |
+| `migrate -source <plaintext db> -destination <new> [-key-file]` | Encrypted export of a plaintext database |
+| `verify-files -source <db> -data-dir <dir> [-key-file] [-json] [-all] [-names] [-progress]` | Check every stored share file (header, size, file ID, chunk tags, SHA-256) and list orphans; problems only unless `-all`; `-json` writes JSON Lines; exit status non-zero on any problem (see [Encryption](Encryption#verify-it-yourself)) |
+| `audit-verify -source <db> [-key-file] [-json]` | Verify the audit-log chain; exit status non-zero on a break (see [Audit log](Audit-Log#tamper-evidence-and-verification)) |
+| `mfa-reset -source <db> -user <name> [-key-file]` | Remove all two-step factors and sessions of one user (see [Accounts-and-Authentication](Accounts-and-Authentication#recovery)) |
 
 Destinations must not exist; the tool never replaces a database.

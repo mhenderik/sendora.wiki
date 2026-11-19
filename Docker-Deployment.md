@@ -24,15 +24,11 @@ Running Sendora with Docker and Docker Compose in depth: the image, the ready-ma
 
 ## Ways to run Sendora with Docker
 
-- Compose with the **published image** (recommended)
-  - Files: [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/deploy/compose)
-  - For: A lasting setup on a server, optionally with automatic HTTPS. Nothing is built locally.
-- Compose that **builds from source**
-  - Files: [`docker-compose.yml`](https://github.com/mhenderik/sendora/blob/main/docker-compose.yml) in the repository root
-  - For: Building the image yourself from a clone
-- **A single `docker run`**
-  - Files: none
-  - For: Trying Sendora on your own machine; see also [Installation-Docker](Installation-Docker)
+| Option | Files | For |
+|---|---|---|
+| Compose with the **published image** (recommended) | [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/deploy/compose) | A lasting setup on a server, optionally with automatic HTTPS. Nothing is built locally. |
+| Compose that **builds from source** | [`docker-compose.yml`](https://github.com/mhenderik/sendora/blob/main/docker-compose.yml) in the repository root | Building the image yourself from a clone |
+| A single `docker run` | none | Trying Sendora on your own machine; see also [Installation-Docker](Installation-Docker) |
 
 For Kubernetes see [Kubernetes Deployment](Kubernetes-Deployment).
 
@@ -44,14 +40,12 @@ The image is built by the multi-stage [`Dockerfile`](https://github.com/mhenderi
 
 ### Build stages
 
-- **`web`**: `npm ci` and `npm run build` of the Vue frontend (`web/dist`)
-  - Base: `node:22-alpine` (pinned by digest, always built on the build platform)
-- **`sqlcipher`**: Downloads **official SQLCipher 4.20.0 source** from `https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v4.20.0.tar.gz`, checks SHA-256 `38705f51b61ac0636a5fd064f9a77fafabc7227b2aa2513f1b14c8bb1102affc`, builds it with OpenSSL as `libsqlcipher.so.0` with its own header directory and `sqlcipher.pc`, builds the `sqlcipher` command-line shell (used only during the build), and checks `PRAGMA cipher_version` is `4.20.0`
-  - Base: `golang:1.26-trixie` (pinned by digest)
-- **`build`**: Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.1.5`) and `/sendora-db`, then checks with `ldd` that both link `libsqlcipher.so.0` and no system `libsqlite3`
-  - Base: the `sqlcipher` stage
-- **runtime**: The final image, below
-  - Base: `debian:trixie-slim` (pinned by digest)
+| Stage | Base | What it does |
+|---|---|---|
+| `web` | `node:22-alpine` (pinned by digest, always built on the build platform) | `npm ci` and `npm run build` of the Vue frontend (`web/dist`) |
+| `sqlcipher` | `golang:1.26-trixie` (pinned by digest) | Downloads **official SQLCipher 4.20.0 source** from `https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v4.20.0.tar.gz`, checks SHA-256 `38705f51b61ac0636a5fd064f9a77fafabc7227b2aa2513f1b14c8bb1102affc`, builds it with OpenSSL as `libsqlcipher.so.0` with its own header directory and `sqlcipher.pc`, builds the `sqlcipher` command-line shell (used only during the build), and checks `PRAGMA cipher_version` is `4.20.0` |
+| `build` | the `sqlcipher` stage | Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.1.5`) and `/sendora-db`, then checks with `ldd` that both link `libsqlcipher.so.0` and no system `libsqlite3` |
+| runtime | `debian:trixie-slim` (pinned by digest) | The final image, below |
 
 Base images are pinned by digest (the tag stays for readability); Dependabot proposes updates. Since 0.1.5 the build and the runtime use Debian 13 "trixie": Debian 12 "bookworm" left regular security support in July 2026.
 
@@ -59,24 +53,28 @@ The SQLCipher library gets its own names (library, header directory, pkg-config 
 
 ### What the runtime image contains
 
-- **Base**: Debian 13 "trixie" slim
-- **Packages**: `ca-certificates`, `tzdata` (time zones), `libssl3t64` (OpenSSL 3). No `wget` or `curl`: the health check is built into Sendora
-- **Privileges**: No setuid or setgid programs (removed and checked at build time)
-- **SQLCipher**: `/usr/local/lib/libsqlcipher.so*` only; since 0.1.5 the `sqlcipher` shell is no longer in the runtime image. Sendora checks the engine version at every start and logs it
-- **Sendora**: `/sendora` (entry point). The Go executable is dynamically linked, **not static**.
-- **Offline tool**: `/usr/local/bin/sendora-db` (see [Installation from Source](Installation-From-Source#the-offline-tool-sendora-db))
-- **User**: `app`, **UID/GID 10001**; the container runs as `10001:10001`
-- **Data**: `/data`, owned by `app`, declared as a `VOLUME`
-- **Licences**: `/usr/share/licenses/sendora/LICENSE`, `/usr/share/licenses/sqlcipher/LICENSE.md`
-- **Port**: `EXPOSE 8080`
-- **Labels**: OCI labels `org.opencontainers.image.title`, `description`, `source`, `url`, `licenses`, `version` and `revision`
+| Item | Details |
+|---|---|
+| Base | Debian 13 "trixie" slim |
+| Packages | `ca-certificates`, `tzdata` (time zones), `libssl3t64` (OpenSSL 3). No `wget` or `curl`: the health check is built into Sendora |
+| Privileges | No setuid or setgid programs (removed and checked at build time) |
+| SQLCipher | `/usr/local/lib/libsqlcipher.so*` only; since 0.1.5 the `sqlcipher` shell is no longer in the runtime image. Sendora checks the engine version at every start and logs it |
+| Sendora | `/sendora` (entry point). The Go executable is dynamically linked, **not static**. |
+| Offline tool | `/usr/local/bin/sendora-db` (see [Installation from Source](Installation-From-Source#the-offline-tool-sendora-db)) |
+| User | `app`, **UID/GID 10001**; the container runs as `10001:10001` |
+| Data | `/data`, owned by `app`, declared as a `VOLUME` |
+| Licences | `/usr/share/licenses/sendora/LICENSE`, `/usr/share/licenses/sqlcipher/LICENSE.md` |
+| Port | `EXPOSE 8080` |
+| Labels | OCI labels `org.opencontainers.image.title`, `description`, `source`, `url`, `licenses`, `version` and `revision` |
 
 Environment defaults set in the image:
 
-- **`DATA_DIR`** · Value: `/data`
-- **`PORT`** · Value: `8080`
-- **`HOST`**: Outside the image the default is `127.0.0.1` · Value: `0.0.0.0`
-- **`SENDORA_DB_INITIALIZE`**: Set `true` only for the very first start · Value: `false`
+| Variable | Value | Note |
+|---|---|---|
+| `DATA_DIR` | `/data` | |
+| `PORT` | `8080` | |
+| `HOST` | `0.0.0.0` | Outside the image the default is `127.0.0.1` |
+| `SENDORA_DB_INITIALIZE` | `false` | Set `true` only for the very first start |
 
 ### Health check
 
@@ -131,18 +129,12 @@ sudo chown 10001:10001 data && sudo chmod 700 data
 sudo chown root:10001 database.key && sudo chmod 0440 database.key
 ```
 
-- **`root:10001`**
-  - Mode: `0440`
-  - Accepted: yes (recommended above)
-- **`10001:*`**
-  - Mode: `0400` or `0600`
-  - Accepted: yes
-- **your own user (for example UID 1000)**
-  - Mode: any
-  - Accepted: **no**: "database key file owner is not trusted", even if readable
-- **anything**
-  - Mode: group-writable or world-readable
-  - Accepted: **no**: "database key must be a restricted regular file"
+| Key file ownership | Mode | Accepted |
+|---|---|---|
+| `root:10001` | `0440` | yes (recommended above) |
+| `10001:*` | `0400` or `0600` | yes |
+| your own user (for example UID 1000) | any | **no**: "database key file owner is not trusted", even if readable |
+| anything | group-writable or world-readable | **no**: "database key must be a restricted regular file" |
 
 Notes:
 
@@ -160,30 +152,29 @@ The folder [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/de
 
 ### Files
 
-- **[`docker-compose.yml`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/docker-compose.yml)**
-  - Purpose: Sendora, reachable on this machine (default `http://localhost:8080`)
-- **[`docker-compose.https.yml`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/docker-compose.https.yml)**
-  - Purpose: Optional override: Caddy in front with automatic HTTPS (Let's Encrypt) for a public server
-- **[`Caddyfile`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/Caddyfile)**
-  - Purpose: Caddy configuration used by the HTTPS override
-- **[`.env.example`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/.env.example)**
-  - Purpose: Compose variables: image version, port, domain, data and key location
-- **[`sendora.env.example`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/sendora.env.example)**
-  - Purpose: Optional application settings (`SENDORA_<SETTING>`), read-only in the admin screen
+| File | Purpose |
+|---|---|
+| [`docker-compose.yml`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/docker-compose.yml) | Sendora, reachable on this machine (default `http://localhost:8080`) |
+| [`docker-compose.https.yml`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/docker-compose.https.yml) | Optional override: Caddy in front with automatic HTTPS (Let's Encrypt) for a public server |
+| [`Caddyfile`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/Caddyfile) | Caddy configuration used by the HTTPS override |
+| [`.env.example`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/.env.example) | Compose variables: image version, port, domain, data and key location |
+| [`sendora.env.example`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/sendora.env.example) | Optional application settings (`SENDORA_<SETTING>`), read-only in the admin screen |
 
 `.env`, `sendora.env`, `database.key` and `data/` are git-ignored: they hold your own configuration, secrets and data.
 
 ### Compose variables (`.env`)
 
-- **`SENDORA_VERSION`**: Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. · Default in `.env.example`: `0.1.5`
-- **`SENDORA_BIND`**: Host address the port is published on · Default in `.env.example`: `127.0.0.1`
-- **`SENDORA_PORT`**: Host port · Default in `.env.example`: `8080`
-- **`APP_URL`**: Public address (links, callbacks, origin checks, secure cookies) · Default in `.env.example`: `http://localhost:8080`
-- **`SENDORA_DOMAIN`**: Public DNS name, for the HTTPS override · Default in `.env.example`: (commented)
-- **`SENDORA_DATA_DIR`**: Host folder mounted at `/data` · Default in `.env.example`: `./data`
-- **`SENDORA_DB_KEY_HOST_FILE`**: Host key file, mounted as `/run/secrets/sendora_db_key` · Default in `.env.example`: `./database.key`
-- **`SENDORA_DB_INITIALIZE`**: `true` only for the very first start · Default in `.env.example`: `false`
-- **`TZ`**: Time zone · Default in `.env.example`: `Europe/Amsterdam` in the example (`UTC` if unset)
+| Variable | Default in `.env.example` | Meaning |
+|---|---|---|
+| `SENDORA_VERSION` | `0.1.5` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
+| `SENDORA_BIND` | `127.0.0.1` | Host address the port is published on |
+| `SENDORA_PORT` | `8080` | Host port |
+| `APP_URL` | `http://localhost:8080` | Public address (links, callbacks, origin checks, secure cookies) |
+| `SENDORA_DOMAIN` | (commented) | Public DNS name, for the HTTPS override |
+| `SENDORA_DATA_DIR` | `./data` | Host folder mounted at `/data` |
+| `SENDORA_DB_KEY_HOST_FILE` | `./database.key` | Host key file, mounted as `/run/secrets/sendora_db_key` |
+| `SENDORA_DB_INITIALIZE` | `false` | `true` only for the very first start |
+| `TZ` | `Europe/Amsterdam` in the example (`UTC` if unset) | Time zone |
 
 ### What the service does
 
@@ -252,11 +243,13 @@ The folder [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/de
 
 What the override does:
 
-- **`ports: !reset []` on Sendora**: Sendora is no longer published on a host port; only Caddy can reach it
-- **`APP_URL: https://${SENDORA_DOMAIN}`**: Overrides `APP_URL` from `.env`
-- **`SENDORA_TRUSTED_PROXIES: 172.31.250.0/24`**: Believes `X-Forwarded-For`/`-Proto` only from the internal network, so rate limits and address blocking see real visitor addresses
-- **`caddy:2.11.9` service, pinned by digest**: Publishes 80, 443 and 443/udp; stores certificates in the `caddy_data` and `caddy_config` volumes. Hardened like Sendora: read-only root filesystem, 64 MB `/tmp` tmpfs, `no-new-privileges`, all capabilities dropped except `NET_BIND_SERVICE`, `mem_limit: 512m`, `cpus: 1`, `pids_limit: 200`. Update tag and digest together
-- **Network `internal`, subnet `172.31.250.0/24`**: Fixed subnet so the trusted-proxy range is predictable; change both together if it clashes with your network
+| Change | Effect |
+|---|---|
+| `ports: !reset []` on Sendora | Sendora is no longer published on a host port; only Caddy can reach it |
+| `APP_URL: https://${SENDORA_DOMAIN}` | Overrides `APP_URL` from `.env` |
+| `SENDORA_TRUSTED_PROXIES: 172.31.250.0/24` | Believes `X-Forwarded-For`/`-Proto` only from the internal network, so rate limits and address blocking see real visitor addresses |
+| `caddy:2.11.9` service, pinned by digest | Publishes 80, 443 and 443/udp; stores certificates in the `caddy_data` and `caddy_config` volumes. Hardened like Sendora: read-only root filesystem, 64 MB `/tmp` tmpfs, `no-new-privileges`, all capabilities dropped except `NET_BIND_SERVICE`, `mem_limit: 512m`, `cpus: 1`, `pids_limit: 200`. Update tag and digest together |
+| Network `internal`, subnet `172.31.250.0/24` | Fixed subnet so the trusted-proxy range is predictable; change both together if it clashes with your network |
 
 The [`Caddyfile`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/Caddyfile):
 
@@ -356,13 +349,15 @@ Keep the backend unreachable except through the trusted proxy.
 
 ### Proxy requirements
 
-- Allow all methods the application uses, including **`PATCH`**: Upload chunks use `PATCH`
-- Request body limit of at least **64 MiB** (100 MB recommended): Browsers send 8 MiB chunks; the API permits up to 64 MiB per chunk
-- **Long read timeouts (10 minutes) and no write timeout for responses**: Download preparation (ZIP, verified snapshots) can be slow, and large transfers take long
-- **Request buffering off**: Chunks stream to Sendora instead of being spooled by the proxy
-- **No transformation or compression of download responses**: Downloads must keep their exact size and checksum
-- **Forward `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`**: Client addresses for rate limits; HTTPS detection for secure cookies and HSTS
-- **Redirect HTTP to HTTPS**
+| Requirement | Why |
+|---|---|
+| Allow all methods the application uses, including **`PATCH`** | Upload chunks use `PATCH` |
+| Request body limit of at least **64 MiB** (100 MB recommended) | Browsers send 8 MiB chunks; the API permits up to 64 MiB per chunk |
+| Long read timeouts (10 minutes) and no write timeout for responses | Download preparation (ZIP, verified snapshots) can be slow, and large transfers take long |
+| Request buffering off | Chunks stream to Sendora instead of being spooled by the proxy |
+| No transformation or compression of download responses | Downloads must keep their exact size and checksum |
+| Forward `Host`, `X-Forwarded-For` and `X-Forwarded-Proto` | Client addresses for rate limits; HTTPS detection for secure cookies and HSTS |
+| Redirect HTTP to HTTPS | |
 
 Sendora aborts a download when the client stops reading for 60 seconds. When Sendora sees HTTPS (directly or via a trusted proxy's `X-Forwarded-Proto: https`) it sends `Strict-Transport-Security: max-age=15552000`.
 
@@ -436,10 +431,10 @@ server {
 
 Which address to trust depends on how the proxy reaches the container:
 
-- **Proxy container on a Compose network (as in the Caddy override)**
-  - Address Sendora sees as peer: the proxy container's address: trust the network's subnet, which the override pins to `172.31.250.0/24`
-- **Proxy on the host, port published on `127.0.0.1`**
-  - Address Sendora sees as peer: usually the gateway address of the Compose network (Docker's port proxy connects from there), not `127.0.0.1`. Pin the network subnet as the override does and trust that gateway address.
+| Setup | Address Sendora sees as peer |
+|---|---|
+| Proxy container on a Compose network (as in the Caddy override) | the proxy container's address: trust the network's subnet, which the override pins to `172.31.250.0/24` |
+| Proxy on the host, port published on `127.0.0.1` | usually the gateway address of the Compose network (Docker's port proxy connects from there), not `127.0.0.1`. Pin the network subnet as the override does and trust that gateway address. |
 
 Check the result: with `audit_log_ip` switched on, your own actions should show your real address in the [audit log](Audit-Log), not the proxy's.
 
@@ -453,33 +448,16 @@ If you change the container `PORT`, also adjust the published port and the proxy
 
 The repository root contains a [`docker-compose.yml`](https://github.com/mhenderik/sendora/blob/main/docker-compose.yml) that builds the image from the [`Dockerfile`](https://github.com/mhenderik/sendora/blob/main/Dockerfile). Differences from `deploy/compose/`:
 
-- **Image**
-  - Root `docker-compose.yml`: `build: .`
-  - `deploy/compose/docker-compose.yml`: published `ghcr.io/mhenderik/sendora:${SENDORA_VERSION}`
-- **Port**
-  - Root `docker-compose.yml`: `127.0.0.1:8080:8080` (fixed)
-  - `deploy/compose/docker-compose.yml`: `${SENDORA_BIND}:${SENDORA_PORT}`
-- **Data**
-  - Root `docker-compose.yml`: `./sendora-data` → `/data`
-  - `deploy/compose/docker-compose.yml`: `${SENDORA_DATA_DIR:-./data}` → `/data`
-- **Key**
-  - Root `docker-compose.yml`:
-    ```text
-    ${SENDORA_DB_KEY_HOST_FILE:-${HOME}/.config/sendora/database.key}
-    ```
-  - `deploy/compose/docker-compose.yml`: `${SENDORA_DB_KEY_HOST_FILE:-./database.key}`
-- **`APP_URL`**
-  - Root `docker-compose.yml`: commented example `https://files.example.com`
-  - `deploy/compose/docker-compose.yml`: `${APP_URL:-http://localhost:8080}`
-- **`TZ`**
-  - Root `docker-compose.yml`: `UTC`
-  - `deploy/compose/docker-compose.yml`: `${TZ:-UTC}`
-- **Settings file**
-  - Root `docker-compose.yml`: none (add `SENDORA_<SETTING>` under `environment:`)
-  - `deploy/compose/docker-compose.yml`: `sendora.env`
-- **Hardening flags**
-  - Root `docker-compose.yml`: read-only root, tmpfs, `no-new-privileges`, `cap_drop: ALL`, resource limits (since 0.1.5)
-  - `deploy/compose/docker-compose.yml`: the same
+| | Root `docker-compose.yml` | `deploy/compose/docker-compose.yml` |
+|---|---|---|
+| Image | `build: .` | published `ghcr.io/mhenderik/sendora:${SENDORA_VERSION}` |
+| Port | `127.0.0.1:8080:8080` (fixed) | `${SENDORA_BIND}:${SENDORA_PORT}` |
+| Data | `./sendora-data` → `/data` | `${SENDORA_DATA_DIR:-./data}` → `/data` |
+| Key | `${SENDORA_DB_KEY_HOST_FILE:-${HOME}/.config/sendora/database.key}` | `${SENDORA_DB_KEY_HOST_FILE:-./database.key}` |
+| `APP_URL` | commented example `https://files.example.com` | `${APP_URL:-http://localhost:8080}` |
+| `TZ` | `UTC` | `${TZ:-UTC}` |
+| Settings file | none (add `SENDORA_<SETTING>` under `environment:`) | `sendora.env` |
+| Hardening flags | read-only root, tmpfs, `no-new-privileges`, `cap_drop: ALL`, resource limits (since 0.1.5) | the same |
 
 It also shows the optional `JWT_SECRET` (at least 32 random characters; otherwise a secret is generated and stored in the database).
 
@@ -579,27 +557,26 @@ docker compose start sendora
 
 ## Troubleshooting
 
-- **`set SENDORA_VERSION in .env`**: `.env` is missing or has no `SENDORA_VERSION`
-- **`set SENDORA_DOMAIN in .env`**: HTTPS override used without `SENDORA_DOMAIN`
-- **`chmod /data: operation not permitted` or other permission errors on `/data`**: The data folder is not owned by UID 10001 ([Linux bind-mount ownership](#linux-bind-mount-ownership))
-- **`database key file owner is not trusted`**: Key owned by your own user; `chown root:10001` (mode 0440) or `chown 10001` (mode 0400)
-- **`database key must be a restricted regular file`**: Key is group-writable or world-readable, or not a regular file (for example a missing file that Docker created as a directory)
-- **`database key file must contain exactly 32 raw bytes`**: Key is hex/base64 text or has a newline; generate it with `openssl rand 32`. In Windows PowerShell 5.1 the `>` redirect re-encodes the output (32 bytes became 72), so create the key inside Docker as in [Installation: Docker](Installation-Docker#windows-powershell)
-- **`database missing; explicit initialization required`**: New, empty data folder: start once with `SENDORA_DB_INITIALIZE=true`. If you expected data, check `SENDORA_DATA_DIR`.
-- **`database cannot be read with supplied key`**: Wrong key for this database
-- **`plaintext database requires offline SQLCipher migration`**: Old unencrypted database; see [Installation from Source](Installation-From-Source#migrating-a-plaintext-database-to-sqlcipher)
-- **`configuration: SENDORA_...: ...`**: Invalid value in `sendora.env`, or a `_FILE` points to a missing file
-- **Setup page asks for a code**:
-  ```sh
-  docker compose logs sendora | grep "setup code"
-  ```
-- **Sign-in fails or links use the wrong host**: `APP_URL` does not match the address in the browser
-- **Everyone gets blocked or rate limited together**: `SENDORA_TRUSTED_PROXIES` missing or wrong behind a proxy
-- **Uploads fail with HTTP 413**: Proxy body limit below the chunk size
-- **Large downloads break off**: Proxy timeouts too short, or buffering/compression enabled
-- **Container `unhealthy`**: `docker inspect --format '{{json .State.Health}}' <container>` shows the output of `sendora healthcheck`; check the logs for a start-up error
-- **`... is writable by the group or accessible to others` / owned by another user (a `*_FILE` secret)**: Since 0.1.5 the rule of the key file applies to every secret file: `chown root:10001` with mode 0440, or `chown 10001` with mode 0400
-- **Caddy cannot get a certificate**: DNS does not point to the server, or ports 80/443 are closed
+| Symptom | Likely cause and fix |
+|---|---|
+| `set SENDORA_VERSION in .env` | `.env` is missing or has no `SENDORA_VERSION` |
+| `set SENDORA_DOMAIN in .env` | HTTPS override used without `SENDORA_DOMAIN` |
+| `chmod /data: operation not permitted` or other permission errors on `/data` | The data folder is not owned by UID 10001 ([Linux bind-mount ownership](#linux-bind-mount-ownership)) |
+| `database key file owner is not trusted` | Key owned by your own user; `chown root:10001` (mode 0440) or `chown 10001` (mode 0400) |
+| `database key must be a restricted regular file` | Key is group-writable or world-readable, or not a regular file (for example a missing file that Docker created as a directory) |
+| `database key file must contain exactly 32 raw bytes` | Key is hex/base64 text or has a newline; generate it with `openssl rand 32`. In Windows PowerShell 5.1 the `>` redirect re-encodes the output (32 bytes became 72), so create the key inside Docker as in [Installation: Docker](Installation-Docker#windows-powershell) |
+| `database missing; explicit initialization required` | New, empty data folder: start once with `SENDORA_DB_INITIALIZE=true`. If you expected data, check `SENDORA_DATA_DIR`. |
+| `database cannot be read with supplied key` | Wrong key for this database |
+| `plaintext database requires offline SQLCipher migration` | Old unencrypted database; see [Installation from Source](Installation-From-Source#migrating-a-plaintext-database-to-sqlcipher) |
+| `configuration: SENDORA_...: ...` | Invalid value in `sendora.env`, or a `_FILE` points to a missing file |
+| Setup page asks for a code | `docker compose logs sendora \| grep "setup code"` |
+| Sign-in fails or links use the wrong host | `APP_URL` does not match the address in the browser |
+| Everyone gets blocked or rate limited together | `SENDORA_TRUSTED_PROXIES` missing or wrong behind a proxy |
+| Uploads fail with HTTP 413 | Proxy body limit below the chunk size |
+| Large downloads break off | Proxy timeouts too short, or buffering/compression enabled |
+| Container `unhealthy` | `docker inspect --format '{{json .State.Health}}' <container>` shows the output of `sendora healthcheck`; check the logs for a start-up error |
+| `... is writable by the group or accessible to others` / owned by another user (a `*_FILE` secret) | Since 0.1.5 the rule of the key file applies to every secret file: `chown root:10001` with mode 0440, or `chown 10001` with mode 0400 |
+| Caddy cannot get a certificate | DNS does not point to the server, or ports 80/443 are closed |
 
 More: [Troubleshooting](Troubleshooting).
 
