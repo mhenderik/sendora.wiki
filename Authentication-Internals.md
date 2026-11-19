@@ -20,14 +20,18 @@ POST /api/auth/login ──► password ok? ──no──► 401 "invalid crede
 
 ## Usernames
 
-| Rule | Code |
-|---|---|
-| New usernames: 1–64 ASCII letters, digits, `.`, `_`, `-` (`msgInvalidUsername`) | `names.go` → `validUsername`; used by `setup`, `register`, `createUser` |
-| Unique regardless of letter case (index `users_username_nocase`); skipped with a warning when the DB already has case-only duplicates | `internal/store/username_case.go` → `migrateUsernameCase` |
-| Login matches case-insensitively, exact case preferred (`ORDER BY username=? DESC`) | `auth.go` → `login` |
-| Login also accepts an email address if exactly one non-guest account has it | `login` |
-| Guests (`is_guest=1`) can never log in with a password | `login` (`is_guest=0` in queries) |
-| Accounts created by a sign-in provider get a name derived from the provider (see below); `validUsername` is not applied there | `providers.go` → `resolveExternalUser` |
+- **New usernames: 1–64 ASCII letters, digits, `.`, `_`, `-` (`msgInvalidUsername`)**
+  - Code: `names.go` → `validUsername`; used by `setup`, `register`, `createUser`
+- **Unique regardless of letter case (index `users_username_nocase`); skipped with a warning when the DB already has case-only duplicates**
+  - Code: `internal/store/username_case.go` → `migrateUsernameCase`
+- **Login matches case-insensitively, exact case preferred (`ORDER BY username=? DESC`)**
+  - Code: `auth.go` → `login`
+- **Login also accepts an email address if exactly one non-guest account has it**
+  - Code: `login`
+- **Guests (`is_guest=1`) can never log in with a password**
+  - Code: `login` (`is_guest=0` in queries)
+- **Accounts created by a sign-in provider get a name derived from the provider (see below); `validUsername` is not applied there**
+  - Code: `providers.go` → `resolveExternalUser`
 
 ## Setup code (first run)
 
@@ -45,11 +49,15 @@ POST /api/auth/login ──► password ok? ──no──► 401 "invalid crede
 4. bcrypt compare (the `QueryRow` connection is already released). A hash made with a cost below 12 is upgraded after a successful check (`rehashPassword`, `tokens.go`).
 5. Update `login_failures`/`login_locked_until` with an optimistic condition on `password_hash`, `email`, `must_change_password` (a concurrent credential change makes the update miss → 401).
 
-| Constant | Value | Where |
-|---|---|---|
-| Failures before lock | 5 | `login`, `mfa.go` → `noteAuthFailure` |
-| Lock duration | 15 min | same |
-| Counter reset | after the lock expires the next failure counts as 1; success resets | same |
+- **Failures before lock**
+  - Value: 5
+  - Where: `login`, `mfa.go` → `noteAuthFailure`
+- **Lock duration**
+  - Value: 15 min
+  - Where: same
+- **Counter reset**
+  - Value: after the lock expires the next failure counts as 1; success resets
+  - Where: same
 
 After a correct password: a disabled account is refused (`refuseDisabledSignIn`, `deactivate.go`; also for second factors and providers), and an expired password sets `must_change_password` (`flagExpiredPassword`).
 
@@ -71,13 +79,16 @@ Self-service changes (`auth.go` → `updateMe`): changing password or email need
 
 ## Email verification and password reset
 
-| Flow | Code | Notes |
-|---|---|---|
-| Registration | `register` | Needs `allow_self_registration`, allowed domain (`registration_email_domains`), SMTP configured. Always requires email verification (`verify := true`). A taken email answers like success (no enumeration); a taken username is reported. Accounts are marked `pending_registration=1`. |
-| Verify code | `sendVerification`, `verifyEmail` | 8-digit code (constant-time compare), 30 min, max 5 attempts per 30 min (`verification_attempts`), 1 mail/min per user+address. Only a new self-registration (`pending_registration=1`) is signed in (`sessionOrChallenge`); any other account gets a plain confirmation and signs in with its password. |
-| Forgot password | `forgotPassword` | Always 200. Only verified, unique, non-guest addresses with a local password; 1/min per user; token valid 1 h (`password_resets`, hash stored); links only from a trusted base URL (`emailBaseURL`). |
-| Reset | `resetPassword` | Consumes the token with `DELETE ... RETURNING`, sets the password (screening and history apply), clears lockout, deletes all resets and **all refresh tokens**. A `kind='welcome'` token also marks the email verified. Audited as `password_reset`; the owner gets a `password_changed` notification. |
-| Admin reset link | `forceReset` → `sendAdminPasswordReset` (`account_security.go`) | Sets `must_change_password`, ends sessions and mails a one-time reset link (`admin_password_reset`) to the verified address; the administrator never sees it. `PUT /api/users/{id}` refuses a password for another user. |
+- **Registration**: Needs `allow_self_registration`, allowed domain (`registration_email_domains`), SMTP configured. Always requires email verification (`verify := true`). A taken email answers like success (no enumeration); a taken username is reported. Accounts are marked `pending_registration=1`.
+  - Code: `register`
+- **Verify code**: 8-digit code (constant-time compare), 30 min, max 5 attempts per 30 min (`verification_attempts`), 1 mail/min per user+address. Only a new self-registration (`pending_registration=1`) is signed in (`sessionOrChallenge`); any other account gets a plain confirmation and signs in with its password.
+  - Code: `sendVerification`, `verifyEmail`
+- **Forgot password**: Always 200. Only verified, unique, non-guest addresses with a local password; 1/min per user; token valid 1 h (`password_resets`, hash stored); links only from a trusted base URL (`emailBaseURL`).
+  - Code: `forgotPassword`
+- **Reset**: Consumes the token with `DELETE ... RETURNING`, sets the password (screening and history apply), clears lockout, deletes all resets and **all refresh tokens**. A `kind='welcome'` token also marks the email verified. Audited as `password_reset`; the owner gets a `password_changed` notification.
+  - Code: `resetPassword`
+- **Admin reset link**: Sets `must_change_password`, ends sessions and mails a one-time reset link (`admin_password_reset`) to the verified address; the administrator never sees it. `PUT /api/users/{id}` refuses a password for another user.
+  - Code: `forceReset` → `sendAdminPasswordReset` (`account_security.go`)
 
 Unverified self-registrations older than 48 h are deleted by `maintain` ([Mail and background jobs](Mail-and-Background-Jobs#the-maintenance-job)).
 
@@ -85,12 +96,14 @@ Unverified self-registrations older than 48 h are deleted by `maintain` ([Mail a
 
 Policy (`mfa.go`, header comment):
 
-| Setting / column | Values | Meaning |
-|---|---|---|
-| `mfa_policy` (setting) | `off`, `optional` (default for new installations), `admins`, `privileged` (administrators and auditors), `all` | Corrupt value → `all` (`mfaGlobal`). `off` disables the gate, enrolment and the reminder entirely. A required policy applies only to accounts with a local password. |
-| `mfa_reminder_days` | 0–365, default 1 | How long a dismissed "Two-step verification is not set up yet" reminder stays away (kept in the browser, `web/src/mfa-prompt.mjs`); 0 = at the next sign-in. Not shown for `off`, provider accounts or guests. |
-| `users.mfa_policy` | `inherit`, `required`, `exempt` | Per-user override; unknown values fail closed to required (`mfaRequired`). |
-| `mfa_totp_enabled`, `mfa_webauthn_enabled` | `true`/`false` | Method switches. WebAuthn also needs a usable app URL (`webauthnAvailable`). |
+- **`mfa_policy` (setting)**: Corrupt value → `all` (`mfaGlobal`). `off` disables the gate, enrolment and the reminder entirely. A required policy applies only to accounts with a local password.
+  - Values: `off`, `optional` (default for new installations), `admins`, `privileged` (administrators and auditors), `all`
+- **`mfa_reminder_days`**: How long a dismissed "Two-step verification is not set up yet" reminder stays away (kept in the browser, `web/src/mfa-prompt.mjs`); 0 = at the next sign-in. Not shown for `off`, provider accounts or guests.
+  - Values: 0–365, default 1
+- **`users.mfa_policy`**: Per-user override; unknown values fail closed to required (`mfaRequired`).
+  - Values: `inherit`, `required`, `exempt`
+- **`mfa_totp_enabled`, `mfa_webauthn_enabled`**: Method switches. WebAuthn also needs a usable app URL (`webauthnAvailable`).
+  - Values: `true`/`false`
 
 * `mfaGate(u)` — the login needs a second step: not a guest, has a local password, policy not `off`, and has an enabled factor.
 * `mfaRequired(u)` / `mfaEnrollRequired(u)` — policy obliges a factor but the user has none. Then the access token gets `mfa_enroll: true` and only enrolment routes work ([Request flow](Request-Flow#auth-middleware)).
@@ -127,14 +140,18 @@ HTTP wiring in `mfa_webauthn.go`, verification in [`internal/webauthnlite`](http
 
 ### Flow
 
-| Step | Code | Detail |
-|---|---|---|
-| HTTP client | `oidc_client.go` | Discovery, JWKS and token requests use their own client and connection pool: 5 s timeout, at most 3 redirects, loopback, link-local and cloud-metadata addresses refused after DNS resolution (private ranges allowed), no `HTTP_PROXY`/`HTTPS_PROXY`. |
-| Start | `oidcStart` | Provider must be enabled. `oauthConfig` requires a trusted base URL (`emailBaseURL`), else 502. Sets cookies `oidc_state` (`<uuid>:<random>`), `oidc_nonce`, `oidc_pkce` (path `/api/auth/oidc`, 10 min, HttpOnly, Lax) and redirects with PKCE S256 (+ nonce for OIDC types). |
-| Callback | `oidcCallback` | Checks all three cookies, `state` equality and UUID prefix, clears the cookies, exchanges the code with the PKCE verifier. GitHub: `githubIdentity` (user ID as subject; primary email with its verified flag). Others: ID token verified for the client ID, nonce compared, claims via `oidcIdentity`. |
-| Entra checks | `entra.go` → `oidcIdentity` | Issuer equals the configured one, `tid` equals the tenant, `ver` is `2.0`, `oid` is a non-nil UUID. Subject becomes `<tenant>:<oid>`. Entra email claims are ignored. |
-| Account | `resolveExternalUser` | See linking rules. |
-| Session | `issueSession` then redirect `/?oidc=1` | Only the refresh cookie is set; the SPA then calls `/api/auth/refresh` for an access token. Errors redirect to `/?auth_error=<message>`. |
+- **HTTP client**: Discovery, JWKS and token requests use their own client and connection pool: 5 s timeout, at most 3 redirects, loopback, link-local and cloud-metadata addresses refused after DNS resolution (private ranges allowed), no `HTTP_PROXY`/`HTTPS_PROXY`.
+  - Code: `oidc_client.go`
+- **Start**: Provider must be enabled. `oauthConfig` requires a trusted base URL (`emailBaseURL`), else 502. Sets cookies `oidc_state` (`<uuid>:<random>`), `oidc_nonce`, `oidc_pkce` (path `/api/auth/oidc`, 10 min, HttpOnly, Lax) and redirects with PKCE S256 (+ nonce for OIDC types).
+  - Code: `oidcStart`
+- **Callback**: Checks all three cookies, `state` equality and UUID prefix, clears the cookies, exchanges the code with the PKCE verifier. GitHub: `githubIdentity` (user ID as subject; primary email with its verified flag). Others: ID token verified for the client ID, nonce compared, claims via `oidcIdentity`.
+  - Code: `oidcCallback`
+- **Entra checks**: Issuer equals the configured one, `tid` equals the tenant, `ver` is `2.0`, `oid` is a non-nil UUID. Subject becomes `<tenant>:<oid>`. Entra email claims are ignored.
+  - Code: `entra.go` → `oidcIdentity`
+- **Account**: See linking rules.
+  - Code: `resolveExternalUser`
+- **Session**: Only the refresh cookie is set; the SPA then calls `/api/auth/refresh` for an access token. Errors redirect to `/?auth_error=<message>`.
+  - Code: `issueSession` then redirect `/?oidc=1`
 
 There is no Sendora MFA step and no password lockout for provider sign-ins. A provider session (method `provider` in `refresh_tokens.auth_method`, or any session of an account without a local password) must sign in at the provider again after `provider_session_max_hours` (default 24, `sessions.go`), so deprovisioning at the identity provider takes effect.
 
@@ -156,17 +173,15 @@ Providers set by `SENDORA_PROVIDER_<ID>_*` are `managed=1` and read-only in the 
 
 `auth.go` → `accessTokenAt`, HS256 with the HKDF subkey `s.key(keyAccess)` (`tokens.go`; every token kind has its own subkey derived from `Server.Secret`, so tokens from before 0.1.5 no longer verify and everyone signed in again after the upgrade):
 
-| Claim | Meaning |
-|---|---|
-| `sub` | User ID (string). |
-| `purpose` | `access` (other token kinds use `mfa`, `share`, each with its own key). |
-| `sid` | Session ID (the refresh-token family's `session_id`). The `auth` middleware refuses the token once that session has no refresh token left (`sessionAlive`), so revoking a session ends its access tokens at once. |
-| `amr` | Sign-in method of the session: `password`, `provider` or `invite`. |
-| `jti` | Random ID; makes each token unique for the revocation list. |
-| `credential` | `credentialVersion(u)` = HMAC-SHA256(`key("credential-version")`, `id:passwordHash:email:mustChange` + `:mfa<epoch>` when epoch ≠ 0) — `security.go`. |
-| `auth_time` | Original sign-in time; carried over on refresh. Used by `recentSignIn` checks (`requestAuthTime`). |
-| `exp` | now + 15 min. |
-| `mfa_enroll` | `true` when MFA is required but not set up; restricts the token to enrolment routes. Decided at issue time, so a stricter policy applies at the next login/refresh. |
+- **`sub`**: User ID (string).
+- **`purpose`**: `access` (other token kinds use `mfa`, `share`, each with its own key).
+- **`sid`**: Session ID (the refresh-token family's `session_id`). The `auth` middleware refuses the token once that session has no refresh token left (`sessionAlive`), so revoking a session ends its access tokens at once.
+- **`amr`**: Sign-in method of the session: `password`, `provider` or `invite`.
+- **`jti`**: Random ID; makes each token unique for the revocation list.
+- **`credential`**: `credentialVersion(u)` = HMAC-SHA256(`key("credential-version")`, `id:passwordHash:email:mustChange` + `:mfa<epoch>` when epoch ≠ 0) — `security.go`.
+- **`auth_time`**: Original sign-in time; carried over on refresh. Used by `recentSignIn` checks (`requestAuthTime`).
+- **`exp`**: now + 15 min.
+- **`mfa_enroll`**: `true` when MFA is required but not set up; restricts the token to enrolment routes. Decided at issue time, so a stricter policy applies at the next login/refresh.
 
 Logout (`logout`) puts the access token hash into `revoked_access_tokens` until its expiry and deletes the presented refresh token.
 
@@ -218,12 +233,14 @@ Spent rows expire with the session and are removed by `maintain`.
 
 ## Disabled, erased and auditor accounts
 
-| Account state | Effect | Code |
-|---|---|---|
-| Disabled (`users.disabled_at`) | No sign-in by any method; sessions end and access tokens are refused at once (`sessionStillValid`); share links answer like expired shares; pending uploads and invitations cancelled. | `deactivate.go` |
-| Erased (`users.erased_at`) | Shares, files, invites, sessions, factors and password history deleted; account pseudonymised. | `gdpr.go` → `eraseAccount` |
-| Auditor (`users.is_auditor`, exclusive with admin) | Read-only: the `auth` middleware allows only `auditorAllowed` routes (own profile, own factors and sessions, data export, terms, `/api/audit*`, `/api/access-review*`). | `audit.go` |
-| Terms pending | With `terms_acceptance_required`, only profile, acceptance, data export and deletion work until `POST /api/users/me/terms`. | `terms.go` → `termsBlocked` |
+- **Disabled (`users.disabled_at`)**: No sign-in by any method; sessions end and access tokens are refused at once (`sessionStillValid`); share links answer like expired shares; pending uploads and invitations cancelled.
+  - Code: `deactivate.go`
+- **Erased (`users.erased_at`)**: Shares, files, invites, sessions, factors and password history deleted; account pseudonymised.
+  - Code: `gdpr.go` → `eraseAccount`
+- **Auditor (`users.is_auditor`, exclusive with admin)**: Read-only: the `auth` middleware allows only `auditorAllowed` routes (own profile, own factors and sessions, data export, terms, `/api/audit*`, `/api/access-review*`).
+  - Code: `audit.go`
+- **Terms pending**: With `terms_acceptance_required`, only profile, acceptance, data export and deletion work until `POST /api/users/me/terms`.
+  - Code: `terms.go` → `termsBlocked`
 
 ## Administrator network restriction
 
@@ -231,11 +248,15 @@ Spent rows expire with the session and are removed by `maintain`.
 
 ### Other session kills
 
-| Event | Effect | Code |
-|---|---|---|
-| Password or email change (self or admin), password reset | delete refresh tokens, resets, verifications; `credential` changes. An admin email change also marks the address unverified and notifies the old address. | `updateMe`, `updateUser`, `resetPassword` |
-| Admin "force reset" | `must_change_password=1`, delete refresh tokens, mail a reset link | `forceReset` |
-| Password past its maximum age | `must_change_password=1`, delete refresh tokens, 401 | `expiredPasswordBlocked` |
-| MFA factor change/reset | epoch bump + delete refresh tokens | `mfaFactorsChanged`, `mfaResetConfirm` |
-| Account disabled / admin sign-out / session revoked | refresh tokens deleted; access tokens refused via `sid` | `disableUser`, `adminRevokeSessions`, `sessions.go` |
-| Database import | all sessions, resets, verifications, revocations, bans, MFA reset requests and the stored JWT secret are cleared | `internal/store/import.go` → `clearImportedSecrets` |
+- **Password or email change (self or admin), password reset**: delete refresh tokens, resets, verifications; `credential` changes. An admin email change also marks the address unverified and notifies the old address.
+  - Code: `updateMe`, `updateUser`, `resetPassword`
+- **Admin "force reset"**: `must_change_password=1`, delete refresh tokens, mail a reset link
+  - Code: `forceReset`
+- **Password past its maximum age**: `must_change_password=1`, delete refresh tokens, 401
+  - Code: `expiredPasswordBlocked`
+- **MFA factor change/reset**: epoch bump + delete refresh tokens
+  - Code: `mfaFactorsChanged`, `mfaResetConfirm`
+- **Account disabled / admin sign-out / session revoked**: refresh tokens deleted; access tokens refused via `sid`
+  - Code: `disableUser`, `adminRevokeSessions`, `sessions.go`
+- **Database import**: all sessions, resets, verifications, revocations, bans, MFA reset requests and the stored JWT secret are cleared
+  - Code: `internal/store/import.go` → `clearImportedSecrets`

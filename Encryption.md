@@ -2,12 +2,17 @@
 
 Sendora encrypts data at rest in two layers: the database and the shared files. Both use one external key that you provide; the key is never stored in the data directory.
 
-| What | How | Since |
-|---|---|---|
-| Database (accounts, share metadata, settings, secrets, logs) | SQLCipher 4.20.0, AES-256-CBC with HMAC-SHA512 per page | first release |
-| Database backups | Same SQLCipher format, same key | first release |
-| Shared files | Chunked AES-256-GCM, separate key per file, derived from the database key; format v2 (file bound to its database row) | 0.1.2 (v2: 0.1.5) |
-| Upload staging, temporary download snapshots, branding images, files uploaded before 0.1.2 | Not encrypted | |
+- **Database (accounts, share metadata, settings, secrets, logs)**
+  - How: SQLCipher 4.20.0, AES-256-CBC with HMAC-SHA512 per page
+  - Since: first release
+- **Database backups**
+  - How: Same SQLCipher format, same key
+  - Since: first release
+- **Shared files**
+  - How: Chunked AES-256-GCM, separate key per file, derived from the database key; format v2 (file bound to its database row)
+  - Since: 0.1.2 (v2: 0.1.5)
+- **Upload staging, temporary download snapshots, branding images, files uploaded before 0.1.2**
+  - How: Not encrypted
 
 Not covered by Sendora: [end-to-end encryption](#what-this-protects-and-what-it-does-not). The server holds the key.
 
@@ -161,11 +166,9 @@ A share file that opens with a normal signature is either from before 0.1.2 or, 
 
 The behaviour described here is covered by automated tests that run on every change (`go test ./...`):
 
-| Test | What it checks |
-|---|---|
-| `internal/filecrypt` | Test vectors (`testdata/vectors.json`, regenerated independently by `docs/tools/verify_vectors.py`), fuzz and property tests for the reader. Round trip for sizes around the chunk boundaries (0, 1, 65535, 65536, 65537 bytes and more), seeking, wrong key, modified byte, truncation and a wrong recorded size are all refused, and two encryptions of the same data differ. |
-| `internal/app` encryption tests | With the real encrypted store: new uploads are ciphertext on disk (header, size, mode `0600`, no plaintext), the database records `enc`, the plain size and the plain SHA-256; downloads, `Range` requests, ZIP downloads and previews return the exact original bytes; appended files are encrypted; a flipped bit, a truncated or extended file, a removed header or a plain file swapped in is never served; files from before 0.1.2 still download; no upload part or download snapshot is left behind. |
-| `internal/store` | The database parameters in the table above are asserted against the engine; the database has no plain header, shows none of its content, is not opened with a missing or wrong key, and is never initialised or overwritten silently. Backups are encrypted and verified. |
+- **`internal/filecrypt`**: Test vectors (`testdata/vectors.json`, regenerated independently by `docs/tools/verify_vectors.py`), fuzz and property tests for the reader. Round trip for sizes around the chunk boundaries (0, 1, 65535, 65536, 65537 bytes and more), seeking, wrong key, modified byte, truncation and a wrong recorded size are all refused, and two encryptions of the same data differ.
+- **`internal/app` encryption tests**: With the real encrypted store: new uploads are ciphertext on disk (header, size, mode `0600`, no plaintext), the database records `enc`, the plain size and the plain SHA-256; downloads, `Range` requests, ZIP downloads and previews return the exact original bytes; appended files are encrypted; a flipped bit, a truncated or extended file, a removed header or a plain file swapped in is never served; files from before 0.1.2 still download; no upload part or download snapshot is left behind.
+- **`internal/store`**: The database parameters in the table above are asserted against the engine; the database has no plain header, shows none of its content, is not opened with a missing or wrong key, and is never initialised or overwritten silently. Backups are encrypted and verified.
 
 An independent review has not been done: see [Security notes](Security-Notes). The cryptography itself is not custom: AES-256-GCM, HKDF-SHA256 and SHA-256 come from the Go standard library, and the database engine is SQLCipher with OpenSSL. What is Sendora's own is how they are combined (the file format above), so that is the part a reviewer should look at first.
 

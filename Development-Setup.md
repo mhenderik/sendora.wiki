@@ -4,12 +4,18 @@ See also: [Code-Layout](Code-Layout), [Frontend-Architecture](Frontend-Architect
 
 ## Prerequisites
 
-| Tool | Version | Where it is defined |
-|---|---|---|
-| Go | 1.26 (`go 1.26.0`) | [`go.mod`](https://github.com/mhenderik/sendora/blob/main/go.mod), `golang:1.26-trixie` in the [`Dockerfile`](https://github.com/mhenderik/sendora/blob/main/Dockerfile) |
-| Node.js | 22 | `node:22-alpine` in the `Dockerfile`, `node-version: 22` in [`ci.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/ci.yml) |
-| SQLCipher | exactly **4.20.0** (official release) | `sqlcipher` stage of the `Dockerfile` |
-| C compiler + `pkg-config` | any recent | needed for CGO |
+- **Go**
+  - Version: 1.26 (`go 1.26.0`)
+  - Where it is defined: [`go.mod`](https://github.com/mhenderik/sendora/blob/main/go.mod), `golang:1.26-trixie` in the [`Dockerfile`](https://github.com/mhenderik/sendora/blob/main/Dockerfile)
+- **Node.js**
+  - Version: 22
+  - Where it is defined: `node:22-alpine` in the `Dockerfile`, `node-version: 22` in [`ci.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/ci.yml)
+- **SQLCipher**
+  - Version: exactly **4.20.0** (official release)
+  - Where it is defined: `sqlcipher` stage of the `Dockerfile`
+- **C compiler + `pkg-config`**
+  - Version: any recent
+  - Where it is defined: needed for CGO
 
 Why the exact SQLCipher version matters:
 
@@ -67,11 +73,12 @@ SENDORA_DB_INITIALIZE=true ./sendora     # first start only
 
 What the code enforces:
 
-| Rule | Code |
-|---|---|
-| `SENDORA_DB_KEY_FILE` is required; the file must be a regular file, not group-writable or world-accessible (`perm & 0027 == 0`), owned by root or the current user, exactly 32 raw bytes | `ReadDatabaseKey`, `internal/store/cipher.go` |
-| A missing database is only created with `SENDORA_DB_INITIALIZE=true`; an existing plaintext SQLite file is refused ("requires offline SQLCipher migration") | `OpenEncrypted`, `internal/store/cipher.go` |
-| `keygen` needs `-key-file` and creates it with mode 0600 | `cmd/sendora-db/main.go` |
+- **`SENDORA_DB_KEY_FILE` is required; the file must be a regular file, not group-writable or world-accessible (`perm & 0027 == 0`), owned by root or the current user, exactly 32 raw bytes**
+  - Code: `ReadDatabaseKey`, `internal/store/cipher.go`
+- **A missing database is only created with `SENDORA_DB_INITIALIZE=true`; an existing plaintext SQLite file is refused ("requires offline SQLCipher migration")**
+  - Code: `OpenEncrypted`, `internal/store/cipher.go`
+- **`keygen` needs `-key-file` and creates it with mode 0600**
+  - Code: `cmd/sendora-db/main.go`
 
 On the first start (no users in the database) the server logs:
 
@@ -111,19 +118,39 @@ Browse http://localhost:5173. Notes:
 
 Read directly with `os.Getenv` (all others are settings, see [Configuration-Loader](Configuration-Loader)):
 
-| Variable | Default | Read in | Use in development |
-|---|---|---|---|
-| `DATA_DIR` | `./data` | `main.go` | Point at a throwaway directory |
-| `HOST` / `PORT` | `127.0.0.1` / `8080` | `main.go` | Second instance on another port (never on the same data dir) |
-| `SENDORA_DB_KEY_FILE` | required | `main.go`, `cmd/sendora-db` | Path of the throwaway key |
-| `SENDORA_DB_INITIALIZE` | `false` | `main.go` | `true` only on the first start |
-| `SENDORA_SETUP_CODE` | random | `internal/app/server.go` | Fixed setup code (12+ chars) |
-| `APP_URL` | empty | `internal/app/server.go` | Origin for links and origin checks; `http://localhost:5173` with Vite |
-| `JWT_SECRET` | generated, stored in DB | `main.go`, `server.go` | Leave unset; if set it must be 32+ chars with at least 8 distinct ones |
-| `SENDORA_DISABLE_IP_BANS` | unset | `internal/app/ipban.go` | `true` stops address blocking while you test failed sign-ins |
-| `SENDORA_FORCE_LOCAL_LOGIN` | unset | `main.go` | Recovery switch if you disabled local login |
-| `SENDORA_TRUSTED_PROXIES` | empty | `main.go` | Only when testing behind a reverse proxy |
-| `SENDORA_<SETTING>` / `..._FILE` | — | `internal/app/config.go` | Any admin setting, e.g. `SENDORA_SMTP_HOST`; the value becomes read-only in the UI |
+- **`DATA_DIR`** (default `./data`)
+  - Read in: `main.go`
+  - Use in development: Point at a throwaway directory
+- **`HOST` / `PORT`** (default `127.0.0.1` / `8080`)
+  - Read in: `main.go`
+  - Use in development: Second instance on another port (never on the same data dir)
+- **`SENDORA_DB_KEY_FILE`** (default required)
+  - Read in: `main.go`, `cmd/sendora-db`
+  - Use in development: Path of the throwaway key
+- **`SENDORA_DB_INITIALIZE`** (default `false`)
+  - Read in: `main.go`
+  - Use in development: `true` only on the first start
+- **`SENDORA_SETUP_CODE`** (default random)
+  - Read in: `internal/app/server.go`
+  - Use in development: Fixed setup code (12+ chars)
+- **`APP_URL`** (default empty)
+  - Read in: `internal/app/server.go`
+  - Use in development: Origin for links and origin checks; `http://localhost:5173` with Vite
+- **`JWT_SECRET`** (default generated, stored in DB)
+  - Read in: `main.go`, `server.go`
+  - Use in development: Leave unset; if set it must be 32+ chars with at least 8 distinct ones
+- **`SENDORA_DISABLE_IP_BANS`** (default unset)
+  - Read in: `internal/app/ipban.go`
+  - Use in development: `true` stops address blocking while you test failed sign-ins
+- **`SENDORA_FORCE_LOCAL_LOGIN`** (default unset)
+  - Read in: `main.go`
+  - Use in development: Recovery switch if you disabled local login
+- **`SENDORA_TRUSTED_PROXIES`** (default empty)
+  - Read in: `main.go`
+  - Use in development: Only when testing behind a reverse proxy
+- **`SENDORA_<SETTING>` / `..._FILE`** (default —)
+  - Read in: `internal/app/config.go`
+  - Use in development: Any admin setting, e.g. `SENDORA_SMTP_HOST`; the value becomes read-only in the UI
 
 ## Editor tips
 

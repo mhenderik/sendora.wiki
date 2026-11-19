@@ -27,13 +27,11 @@ Checks before the transaction:
 
 In one transaction (write lock first via `UPDATE users SET quota_bytes=quota_bytes ...`):
 
-| Check | Limit / rule |
-|---|---|
-| Pending sessions of this user | < 16; guests: none → 429 |
-| Guest invitation | exactly one invite, open, unexpired, inviter not a guest; for open links the parent's `max_uploads` is re-checked |
-| Append (`share_id`) | share owned by the user, not deleted, folder exists; new total passes `shareTotalProblem` (max share size **and** snapshot limit) |
-| Quota | `store.StorageUsageTx(tx, owner)`: stored + reserved ≤ quota and total ≤ available → else 413 "storage quota exceeded" |
-| Paths | every file passes the path checks below; within a new share duplicate paths (case-insensitive) get " (2)", " (3)" … (`uniqueSharePath`); a path that is also a folder of another file is refused |
+- **Pending sessions of this user**: < 16; guests: none → 429
+- **Guest invitation**: exactly one invite, open, unexpired, inviter not a guest; for open links the parent's `max_uploads` is re-checked
+- **Append (`share_id`)**: share owned by the user, not deleted, folder exists; new total passes `shareTotalProblem` (max share size **and** snapshot limit)
+- **Quota**: `store.StorageUsageTx(tx, owner)`: stored + reserved ≤ quota and total ≤ available → else 413 "storage quota exceeded"
+- **Paths**: every file passes the path checks below; within a new share duplicate paths (case-insensitive) get " (2)", " (3)" … (`uniqueSharePath`); a path that is also a folder of another file is refused
 
 Then `upload_sessions` (with `quota_owner_id`) and `upload_files` rows are inserted, `DATA_DIR/uploads/<id>/` is created, and the transaction commits.
 
@@ -80,12 +78,14 @@ Same staging and hashing, but files are stored as `<8 random hex>_<name>` in the
 
 ## Checksums
 
-| When | What | Code |
-|---|---|---|
-| Upload create | Optional client SHA-256 per file stored in `upload_files.sha256` | `createUpload` |
-| Complete | Server hashes the staged copy; mismatch with the declared hash → 409 | `hashDisk` |
-| Every download | Bytes copied into the snapshot are hashed while copying; must match `files.sha256`; legacy rows without a hash get one on first download | `integrity.go` → `copyVerifiedSource` |
-| Response | `Repr-Digest: sha-256=:<base64>:` and `X-Checksum-SHA256` of the whole served file/ZIP | `setDownloadChecksum` |
+- **Upload create**: Optional client SHA-256 per file stored in `upload_files.sha256`
+  - Code: `createUpload`
+- **Complete**: Server hashes the staged copy; mismatch with the declared hash → 409
+  - Code: `hashDisk`
+- **Every download**: Bytes copied into the snapshot are hashed while copying; must match `files.sha256`; legacy rows without a hash get one on first download
+  - Code: `integrity.go` → `copyVerifiedSource`
+- **Response**: `Repr-Digest: sha-256=:<base64>:` and `X-Checksum-SHA256` of the whole served file/ZIP
+  - Code: `setDownloadChecksum`
 
 ## Share storage layout and path containment
 
@@ -108,13 +108,11 @@ Deleting a share (`removeShareIf`): in the transaction the folder is renamed to 
 
 Public routes (`shares.go`):
 
-| Route | Handler |
-|---|---|
-| `GET /api/shares/{id}` | `readShare` — metadata; without unlock only `{password_protected}` (no name since 0.1.5); the 410 for an expired share has no name either |
-| `POST /api/shares/{id}/unlock` | `unlockShare` — bcrypt check, returns a 2 h share token (signed with the `share-unlock` HKDF subkey) bound to the current password hash (`sharePasswordVersion`). A client (address, IPv6 /64) is blocked after 10 failures in 10 minutes, the whole share only after 50 (`hardening.go`). A share of a disabled owner answers like an expired share. |
-| `GET/POST /api/shares/{id}/download` | `downloadShare` — the single file, or a ZIP of all files |
-| `GET /api/shares/{id}/download/*` | `downloadShareFile` — one file by `full_path` |
-| `GET /api/shares/{id}/preview/*` | `previewShareFile` |
+- **`GET /api/shares/{id}`**: `readShare` — metadata; without unlock only `{password_protected}` (no name since 0.1.5); the 410 for an expired share has no name either
+- **`POST /api/shares/{id}/unlock`**: `unlockShare` — bcrypt check, returns a 2 h share token (signed with the `share-unlock` HKDF subkey) bound to the current password hash (`sharePasswordVersion`). A client (address, IPv6 /64) is blocked after 10 failures in 10 minutes, the whole share only after 50 (`hardening.go`). A share of a disabled owner answers like an expired share.
+- **`GET/POST /api/shares/{id}/download`**: `downloadShare` — the single file, or a ZIP of all files
+- **`GET /api/shares/{id}/download/*`**: `downloadShareFile` — one file by `full_path`
+- **`GET /api/shares/{id}/preview/*`**: `previewShareFile`
 
 The token is sent as `X-Share-Token` or `?token=` (`shareUnlocked`).
 
@@ -155,12 +153,10 @@ A chunk of an encrypted file that fails authentication answers **409** "integrit
 
 `transfer_deadlines.go`:
 
-| Direction | Mechanism |
-|---|---|
-| Upload chunk body | `security` wraps `PATCH /api/uploads/*` bodies in `idleRequestBody`: read deadline renewed to 60 s (`transferTimeout`) on every `Read`. |
-| Download / preview | `idleResponseWriter`: write deadline renewed to 60 s on every `Write`; no `ReadFrom`, so `io.Copy` goes through `Write` in chunks and a moving transfer has no total time cap. |
-| Minimum speed | `rateGuard`: after a 90 s grace (`transferMinGrace`), the average must stay ≥ 16 KiB/s (`transferMinRate`), otherwise `errTransferTooSlow` ends the transfer. |
-| Other request bodies | Fixed 30 s read deadline for the whole body (`security`). |
+- **Upload chunk body**: `security` wraps `PATCH /api/uploads/*` bodies in `idleRequestBody`: read deadline renewed to 60 s (`transferTimeout`) on every `Read`.
+- **Download / preview**: `idleResponseWriter`: write deadline renewed to 60 s on every `Write`; no `ReadFrom`, so `io.Copy` goes through `Write` in chunks and a moving transfer has no total time cap.
+- **Minimum speed**: `rateGuard`: after a 90 s grace (`transferMinGrace`), the average must stay ≥ 16 KiB/s (`transferMinRate`), otherwise `errTransferTooSlow` ends the transfer.
+- **Other request bodies**: Fixed 30 s read deadline for the whole body (`security`).
 
 This keeps slow or stalled clients from holding upload locks or the three snapshot slots.
 
@@ -168,10 +164,12 @@ This keeps slow or stalled clients from holding upload locks or the three snapsh
 
 `reverse.go`; the user feature is called "reverse shares" (`allow_reverse_shares`).
 
-| Kind | Create (`createInvite`) | Accept (`acceptInvite`, public `POST /api/reverse-shares/accept {token}`) |
-|---|---|---|
-| Email / single link | Optional recipient email (mail via `tpl_reverse_invite`, counts against `takeMail`), 1–30 days (default 7). | First accept creates a guest user `guest-<hex>` and stores it in `guest_user_id`; later accepts reuse it until the invite is completed. |
-| Open link (`open:true`) | No email; `max_uploads` 1–100. | Each accept creates a fresh guest **and** a single-use child invite (`parent_id`), valid 24 h or until the parent expires. A slot is taken by a completed upload, an upload in progress, or an accept from the last hour. |
+- **Email / single link**
+  - Create (`createInvite`): Optional recipient email (mail via `tpl_reverse_invite`, counts against `takeMail`), 1–30 days (default 7).
+  - Accept (`acceptInvite`, public `POST /api/reverse-shares/accept {token}`): First accept creates a guest user `guest-<hex>` and stores it in `guest_user_id`; later accepts reuse it until the invite is completed.
+- **Open link (`open:true`)**
+  - Create (`createInvite`): No email; `max_uploads` 1–100.
+  - Accept (`acceptInvite`, public `POST /api/reverse-shares/accept {token}`): Each accept creates a fresh guest **and** a single-use child invite (`parent_id`), valid 24 h or until the parent expires. A slot is taken by a completed upload, an upload in progress, or an accept from the last hour.
 
 The accept answers like a login (refresh cookie + access token, `issueSession`). Guest sessions are restricted by the `auth` middleware to `GET /api/users/me` and `/api/uploads...`, and only while their invite is open. A guest may have one upload session; completing it marks the invite completed, creates a share **owned by the inviter**, and mails the inviter (`notifyInviteCompleted`, template `reverse_completed`). Turning `allow_reverse_shares` off also blocks invitations already sent (`createUpload`, `completeUpload`, `acceptInvite`).
 

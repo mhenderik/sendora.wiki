@@ -15,26 +15,78 @@ How Sendora sends email: SMTP setup, public registration, mail limits, the welco
 
 There are seventeen editable mail events plus a fixed test email (nine of them were added in 0.1.5 for account security):
 
-| Event key | Screen name | Sent to | When |
-|---|---|---|---|
-| `share_created` | File delivery | Each recipient entered on a new share | A share is created with recipients |
-| `share_downloaded` | Download starts | Share owner | A download of the owner's share starts (at most one mail per share per minute) |
-| `share_expiring` | Expiry warning | Share owner | `expiry_warning_days` before expiry, once per share |
-| `password_reset` | Password reset | The account | "Forgot password" (link valid 1 hour) |
-| `verify_email` | Verification | The account | Public registration or email change (eight-digit code since 0.1.5, valid 30 minutes) |
-| `reverse_invite` | Upload invitation | Invited guest | An upload invitation is sent by email |
-| `reverse_completed` | Completed invited upload | Inviter | A guest finished an invited upload |
-| `welcome` | Welcome email | New user | An administrator creates a user and ticks *Send welcome email* |
-| `admin_password_reset` | Password reset link requested by an administrator | The account (verified address) | An administrator chooses *Send password reset link* / *Force reset*; one-time link the administrator never sees |
-| `account_email_changed_notice` | Email address changed by an administrator (sent to the old address) | The **previous** address | An administrator changed the account's email address |
-| `mfa_reset_requested` | Two-step verification reset: confirmation link | The account (verified address) | An administrator requests an MFA reset; 24-hour, single-use confirmation link |
-| `mfa_reset_done` | Two-step verification reset: completed | The account | The user confirmed the MFA reset |
-| `password_changed` | Password changed (to the user) | The account (verified address) | The password was changed, also through a reset link |
-| `mfa_factor_changed` | Two-step verification method added or removed (to the user) | The account (verified address) | A second factor was added or removed |
-| `recovery_codes_regenerated` | Recovery codes regenerated (to the user) | The account (verified address) | New recovery codes were generated |
-| `new_signin` | Sign-in from a new browser or network (to the user) | The account (verified address) | Sign-in from a browser family and network not seen in the last 30 days (`notify_new_signin`, on by default) |
-| `password_expiry_warning` | Password expires soon (to the user, 7 days before) | The account (verified address) | 7 days before a local password expires (`account_password_max_age_days`), once |
-| — | Test email | The signed-in administrator | *Send test email to me* in Admin → Settings (not editable; sent in the administrator's own language) |
+- **`share_created`**
+  - Screen name: File delivery
+  - Sent to: Each recipient entered on a new share
+  - When: A share is created with recipients
+- **`share_downloaded`**
+  - Screen name: Download starts
+  - Sent to: Share owner
+  - When: A download of the owner's share starts (at most one mail per share per minute)
+- **`share_expiring`**
+  - Screen name: Expiry warning
+  - Sent to: Share owner
+  - When: `expiry_warning_days` before expiry, once per share
+- **`password_reset`**
+  - Screen name: Password reset
+  - Sent to: The account
+  - When: "Forgot password" (link valid 1 hour)
+- **`verify_email`**
+  - Screen name: Verification
+  - Sent to: The account
+  - When: Public registration or email change (eight-digit code since 0.1.5, valid 30 minutes)
+- **`reverse_invite`**
+  - Screen name: Upload invitation
+  - Sent to: Invited guest
+  - When: An upload invitation is sent by email
+- **`reverse_completed`**
+  - Screen name: Completed invited upload
+  - Sent to: Inviter
+  - When: A guest finished an invited upload
+- **`welcome`**
+  - Screen name: Welcome email
+  - Sent to: New user
+  - When: An administrator creates a user and ticks *Send welcome email*
+- **`admin_password_reset`**
+  - Screen name: Password reset link requested by an administrator
+  - Sent to: The account (verified address)
+  - When: An administrator chooses *Send password reset link* / *Force reset*; one-time link the administrator never sees
+- **`account_email_changed_notice`**
+  - Screen name: Email address changed by an administrator (sent to the old address)
+  - Sent to: The **previous** address
+  - When: An administrator changed the account's email address
+- **`mfa_reset_requested`**
+  - Screen name: Two-step verification reset: confirmation link
+  - Sent to: The account (verified address)
+  - When: An administrator requests an MFA reset; 24-hour, single-use confirmation link
+- **`mfa_reset_done`**
+  - Screen name: Two-step verification reset: completed
+  - Sent to: The account
+  - When: The user confirmed the MFA reset
+- **`password_changed`**
+  - Screen name: Password changed (to the user)
+  - Sent to: The account (verified address)
+  - When: The password was changed, also through a reset link
+- **`mfa_factor_changed`**
+  - Screen name: Two-step verification method added or removed (to the user)
+  - Sent to: The account (verified address)
+  - When: A second factor was added or removed
+- **`recovery_codes_regenerated`**
+  - Screen name: Recovery codes regenerated (to the user)
+  - Sent to: The account (verified address)
+  - When: New recovery codes were generated
+- **`new_signin`**
+  - Screen name: Sign-in from a new browser or network (to the user)
+  - Sent to: The account (verified address)
+  - When: Sign-in from a browser family and network not seen in the last 30 days (`notify_new_signin`, on by default)
+- **`password_expiry_warning`**
+  - Screen name: Password expires soon (to the user, 7 days before)
+  - Sent to: The account (verified address)
+  - When: 7 days before a local password expires (`account_password_max_age_days`), once
+- **—**
+  - Screen name: Test email
+  - Sent to: The signed-in administrator
+  - When: *Send test email to me* in Admin → Settings (not editable; sent in the administrator's own language)
 
 All mail is plain text (UTF-8, quoted-printable). Each message carries a `Message-ID` on the sender's domain and `Auto-Submitted: auto-generated`, which helps with spam filters.
 
@@ -47,11 +99,12 @@ SMTP is configured under **Admin → Settings → Email (SMTP)**, or through `SE
 1. **Host and port.** Enter the server your provider gives you. Default port: **587**.
 2. **Security mode.** Use the mode your provider specifies:
 
-   | Mode | Meaning | Typical port |
-   |---|---|---|
-   | `starttls` (default) | Plain connection that **must** upgrade to TLS; fails if the upgrade fails | 587 |
-   | `tls` | Implicit TLS from the first byte | 465 |
-   | `none` | No encryption. Only for an intentionally trusted mail transport (for example a relay on the same host), never across an untrusted network | 25 |
+   - **`starttls` (default)**: Plain connection that **must** upgrade to TLS; fails if the upgrade fails
+     - Typical port: 587
+   - **`tls`**: Implicit TLS from the first byte
+     - Typical port: 465
+   - **`none`**: No encryption. Only for an intentionally trusted mail transport (for example a relay on the same host), never across an untrusted network
+     - Typical port: 25
 
    TLS 1.2 or newer is required and the server certificate is verified against the host name.
 3. **Username and password.** Used only to sign in to the SMTP server. Leave the username empty for a relay without authentication. Leaving the password field blank when saving **keeps** the stored password.
@@ -312,15 +365,21 @@ Monitor the server log and your relay's delivery, not only HTTP health.
 
 ## API reference
 
-| Method and path | Access | Purpose |
-|---|---|---|
-| `GET /api/auth/email-languages` | public | List email languages as `{code, name, built_in}` |
-| `POST /api/email-languages` | admin | Add a language: `{"code": "it", "name": "Italiano"}` |
-| `GET /api/email-templates` | admin | All templates |
-| `PUT /api/email-templates` | admin | Update templates; keys are `subj_<event>_<code>` and `tpl_<event>_<code>`. Unknown language keys are rejected |
-| `POST /api/email-templates/preview` | admin | Render a template (optionally send it to yourself) |
-| `POST /api/email-templates/test` | admin | Send the test email to yourself |
-| `GET /api/email-templates/export?language=en` | admin | Download a language as JSON |
-| `POST /api/email-templates/import` | admin | `{"bundle": <exported object>, "apply": false}` validates and previews; `"apply": true` imports; replacing an existing language also needs `"overwrite": true` |
+- **`GET /api/auth/email-languages`**: List email languages as `{code, name, built_in}`
+  - Access: public
+- **`POST /api/email-languages`**: Add a language: `{"code": "it", "name": "Italiano"}`
+  - Access: admin
+- **`GET /api/email-templates`**: All templates
+  - Access: admin
+- **`PUT /api/email-templates`**: Update templates; keys are `subj_<event>_<code>` and `tpl_<event>_<code>`. Unknown language keys are rejected
+  - Access: admin
+- **`POST /api/email-templates/preview`**: Render a template (optionally send it to yourself)
+  - Access: admin
+- **`POST /api/email-templates/test`**: Send the test email to yourself
+  - Access: admin
+- **`GET /api/email-templates/export?language=en`**: Download a language as JSON
+  - Access: admin
+- **`POST /api/email-templates/import`**: `{"bundle": <exported object>, "apply": false}` validates and previews; `"apply": true` imports; replacing an existing language also needs `"overwrite": true`
+  - Access: admin
 
 Implementation details: [Mail and Background Jobs](Mail-and-Background-Jobs).

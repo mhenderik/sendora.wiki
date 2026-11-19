@@ -8,13 +8,11 @@
 
 ## Install
 
-| Way | Page |
-|---|---|
-| One `docker run` command (try it locally) | [Installation: Docker](Installation-Docker) |
-| Docker Compose, optionally with automatic HTTPS | [Installation: Docker Compose](Installation-Docker-Compose) · [Docker deployment in depth](Docker-Deployment) |
-| Kubernetes: minimal try-out | [Installation: Kubernetes](Installation-Kubernetes) |
-| Kubernetes: production | [Kubernetes deployment](Kubernetes-Deployment) |
-| Build from source | [Installation: From source](Installation-From-Source) |
+- **One `docker run` command (try it locally)**: [Installation: Docker](Installation-Docker)
+- **Docker Compose, optionally with automatic HTTPS**: [Installation: Docker Compose](Installation-Docker-Compose) · [Docker deployment in depth](Docker-Deployment)
+- **Kubernetes: minimal try-out**: [Installation: Kubernetes](Installation-Kubernetes)
+- **Kubernetes: production**: [Kubernetes deployment](Kubernetes-Deployment)
+- **Build from source**: [Installation: From source](Installation-From-Source)
 
 ## Run and administer
 

@@ -16,18 +16,26 @@ Features and documents for audits, access reviews and data-protection requests (
 
 The repository keeps the documents an auditor, security officer or data-protection officer needs. They are written from the source code and state plainly what is not provided.
 
-| Document | Use it for |
-|---|---|
-| [Compliance index](https://github.com/mhenderik/sendora/blob/main/docs/compliance/README.md) | Overview, reading order, `security.txt` example |
-| [Security whitepaper](https://github.com/mhenderik/sendora/blob/main/docs/compliance/SECURITY-WHITEPAPER.md) | Architecture, trust boundaries, authentication, authorisation, cryptography, logging, known limitations |
-| [Shared responsibility](https://github.com/mhenderik/sendora/blob/main/docs/compliance/SHARED-RESPONSIBILITY.md) | ISO/IEC 27001:2022 Annex A and SOC 2 matrix: application vs. operator, evidence, gaps |
-| [Data flow](https://github.com/mhenderik/sendora/blob/main/docs/compliance/DATA-FLOW.md) | Every data flow with protocol, encryption and authentication |
-| [Personal data](https://github.com/mhenderik/sendora/blob/main/docs/compliance/PERSONAL-DATA.md) | Personal-data inventory: purpose, retention, deletion, data-subject rights |
-| [Audit events](https://github.com/mhenderik/sendora/blob/main/docs/compliance/AUDIT-EVENTS.md) | Complete catalogue of audit actions and the `chain_head` heartbeat |
-| [Vulnerability and dependency management](https://github.com/mhenderik/sendora/blob/main/docs/compliance/VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md) | Scanning, Dependabot, supported versions, response goals, release signing |
-| [Threat model](https://github.com/mhenderik/sendora/blob/main/docs/THREAT-MODEL.md) | Assets, actors, security properties with code and test references, residual risks |
-| [File format](https://github.com/mhenderik/sendora/blob/main/docs/FILE-FORMAT.md) | Specification of the encrypted file format, with test vectors |
-| [SECURITY.md](https://github.com/mhenderik/sendora/blob/main/SECURITY.md) | Reporting vulnerabilities, response goals, verifying release images |
+- **[Compliance index](https://github.com/mhenderik/sendora/blob/main/docs/compliance/README.md)**
+  - Use it for: Overview, reading order, `security.txt` example
+- **[Security whitepaper](https://github.com/mhenderik/sendora/blob/main/docs/compliance/SECURITY-WHITEPAPER.md)**
+  - Use it for: Architecture, trust boundaries, authentication, authorisation, cryptography, logging, known limitations
+- **[Shared responsibility](https://github.com/mhenderik/sendora/blob/main/docs/compliance/SHARED-RESPONSIBILITY.md)**
+  - Use it for: ISO/IEC 27001:2022 Annex A and SOC 2 matrix: application vs. operator, evidence, gaps
+- **[Data flow](https://github.com/mhenderik/sendora/blob/main/docs/compliance/DATA-FLOW.md)**
+  - Use it for: Every data flow with protocol, encryption and authentication
+- **[Personal data](https://github.com/mhenderik/sendora/blob/main/docs/compliance/PERSONAL-DATA.md)**
+  - Use it for: Personal-data inventory: purpose, retention, deletion, data-subject rights
+- **[Audit events](https://github.com/mhenderik/sendora/blob/main/docs/compliance/AUDIT-EVENTS.md)**
+  - Use it for: Complete catalogue of audit actions and the `chain_head` heartbeat
+- **[Vulnerability and dependency management](https://github.com/mhenderik/sendora/blob/main/docs/compliance/VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md)**
+  - Use it for: Scanning, Dependabot, supported versions, response goals, release signing
+- **[Threat model](https://github.com/mhenderik/sendora/blob/main/docs/THREAT-MODEL.md)**
+  - Use it for: Assets, actors, security properties with code and test references, residual risks
+- **[File format](https://github.com/mhenderik/sendora/blob/main/docs/FILE-FORMAT.md)**
+  - Use it for: Specification of the encrypted file format, with test vectors
+- **[SECURITY.md](https://github.com/mhenderik/sendora/blob/main/SECURITY.md)**
+  - Use it for: Reporting vulnerabilities, response goals, verifying release images
 
 ## Access review
 
@@ -56,11 +64,9 @@ Instead of deleting an account, an administrator can **Disable** it under Admin 
 
 ## Personal data (GDPR)
 
-| Right | How |
-|---|---|
-| Access and portability (art. 15, 20) | **Profile → Your data → Download my data**: a JSON file with profile, settings, two-step overview (no secrets), linked logins, shares and file list (no contents), download history (no addresses), invitations, sessions (times only) and the user's own audit records. Recorded as `personal_data_exported` before it is served. Guests cannot export. |
-| Erasure by the user (art. 17) | **Profile → Your data → Delete my account** (password or recent sign-in). |
-| Erasure by an administrator | Admin → Users → **Erase personal data** (step-up confirmation; `user_erased`). The last administrator cannot be erased. |
+- **Access and portability (art. 15, 20)**: **Profile → Your data → Download my data**: a JSON file with profile, settings, two-step overview (no secrets), linked logins, shares and file list (no contents), download history (no addresses), invitations, sessions (times only) and the user's own audit records. Recorded as `personal_data_exported` before it is served. Guests cannot export.
+- **Erasure by the user (art. 17)**: **Profile → Your data → Delete my account** (password or recent sign-in).
+- **Erasure by an administrator**: Admin → Users → **Erase personal data** (step-up confirmation; `user_erased`). The last administrator cannot be erased.
 
 Erasure deletes shares and files, upload sessions, invitations and their guest accounts, sessions, reset and verification codes, second factors, linked sign-ins, sign-in fingerprints and the password history, and pseudonymises the account (`erased-<id>`, no name, email or password).
 
@@ -76,22 +82,18 @@ Full inventory: [PERSONAL-DATA.md](https://github.com/mhenderik/sendora/blob/mai
 
 ## Privacy and terms
 
-| Setting | Meaning |
-|---|---|
-| `privacy_url` | `https://` link to your privacy statement, shown in the footer, on the sign-in page and on public share pages |
-| `terms_url` | `https://` link to your terms of use, shown in the same places |
-| `terms_version` | Version label (max. 40 characters); changing it asks everyone to accept again |
-| `terms_acceptance_required` | Every signed-in account accepts the current version once (needs `terms_url` and `terms_version`). Until then only its profile, the acceptance, the personal-data export and deleting the account work. Recorded as `terms_accepted` |
+- **`privacy_url`**: `https://` link to your privacy statement, shown in the footer, on the sign-in page and on public share pages
+- **`terms_url`**: `https://` link to your terms of use, shown in the same places
+- **`terms_version`**: Version label (max. 40 characters); changing it asks everyone to accept again
+- **`terms_acceptance_required`**: Every signed-in account accepts the current version once (needs `terms_url` and `terms_version`). Until then only its profile, the acceptance, the personal-data export and deleting the account work. Recorded as `terms_accepted`
 
 All four are under Admin → Settings or `SENDORA_*` variables ([Configuration](Configuration#privacy-and-terms)).
 
 ## Evidence for an audit
 
-| Evidence | How to get it |
-|---|---|
-| Audit log and export | Admin → Audit log (or `/audit` as auditor); CSV/JSON Lines with chain hashes. See [Audit log](Audit-Log) |
-| Chain verification | Chain status in the interface, readiness check `audit_chain`, offline `sendora-db audit-verify` |
-| Off-host audit copy | Forwarding to standard output, syslog or webhook with a chain-head heartbeat |
-| Access review | Admin → Access review export |
-| File integrity | `sendora-db verify-files -source <db> -key-file <key> -data-dir <dir> [-json] [-all]` (see [Encryption](Encryption)) |
-| Image provenance | cosign signature and GitHub attestations of the release image (see [Security notes](Security-Notes#verifying-release-images)) |
+- **Audit log and export**: Admin → Audit log (or `/audit` as auditor); CSV/JSON Lines with chain hashes. See [Audit log](Audit-Log)
+- **Chain verification**: Chain status in the interface, readiness check `audit_chain`, offline `sendora-db audit-verify`
+- **Off-host audit copy**: Forwarding to standard output, syslog or webhook with a chain-head heartbeat
+- **Access review**: Admin → Access review export
+- **File integrity**: `sendora-db verify-files -source <db> -key-file <key> -data-dir <dir> [-json] [-all]` (see [Encryption](Encryption))
+- **Image provenance**: cosign signature and GitHub attestations of the release image (see [Security notes](Security-Notes#verifying-release-images))

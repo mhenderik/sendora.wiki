@@ -29,10 +29,12 @@ The complete guide to running Sendora on Kubernetes, from a two-minute test with
 
 ## Two manifests
 
-| Manifest | Use it for | What it contains |
-|---|---|---|
-| [`deploy/kubernetes-minimal.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-minimal.yaml) | A first try in a test or local cluster (kind, minikube, k3s, Docker Desktop, ...) | 2Gi PVC, one Deployment with a root ownership init container, a Service. Database creation is switched **on**, `APP_URL=http://localhost:8080`, access through `kubectl port-forward`. No ConfigMap, no HTTPS, no mail, no sign-in providers. |
-| [`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml) | A real deployment | Namespace, 100Gi PVC, ConfigMap, hardened Deployment (read-only root filesystem, resource limits, three probes), Service, and a commented-out HTTPS Ingress. Database creation is switched **off**. |
+- **[`deploy/kubernetes-minimal.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-minimal.yaml)**
+  - Use it for: A first try in a test or local cluster (kind, minikube, k3s, Docker Desktop, ...)
+  - What it contains: 2Gi PVC, one Deployment with a root ownership init container, a Service. Database creation is switched **on**, `APP_URL=http://localhost:8080`, access through `kubectl port-forward`. No ConfigMap, no HTTPS, no mail, no sign-in providers.
+- **[`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml)**
+  - Use it for: A real deployment
+  - What it contains: Namespace, 100Gi PVC, ConfigMap, hardened Deployment (read-only root filesystem, resource limits, three probes), Service, and a commented-out HTTPS Ingress. Database creation is switched **off**.
 
 Both are **illustrative starting points**, not tested production deployments. Read them before applying them and adapt them to your cluster.
 
@@ -124,40 +126,50 @@ For a real deployment, continue with the full manifest below.
 
 ## What the full manifest creates
 
-| Resource | Name | Details |
-|---|---|---|
-| Namespace | `sendora` | Labels `pod-security.kubernetes.io/enforce`, `audit` and `warn` set to **`restricted`** (since 0.1.5) |
-| ServiceAccount | `sendora` | Own account with `automountServiceAccountToken: false` and no roles; Sendora does not use the Kubernetes API |
-| PersistentVolumeClaim | `sendora-data` | 100Gi, `ReadWriteOnce`, no `storageClassName` (cluster default), mounted at `/data` |
-| ConfigMap | `sendora-config` | Admin settings as `SENDORA_<SETTING>`, loaded with `envFrom` |
-| Deployment | `sendora` | 1 replica, `Recreate` strategy, details below |
-| Service | `sendora` | `ClusterIP`, port 80 to container port `http` (8080) |
-| NetworkPolicy | `default-deny` | Denies all ingress and egress in the namespace (since 0.1.5) |
-| NetworkPolicy | `sendora` | Ingress on 8080 only from the ingress controller's namespace (**placeholder** `kubernetes.io/metadata.name: ingress-controller-namespace`: replace it before applying); egress to cluster DNS, HTTPS 443 (identity providers) and SMTP 587/465, any address except link-local `169.254.0.0/16`. Needs a CNI that enforces NetworkPolicy |
-| Ingress | `sendora` | **Commented out**; HTTPS for `sendora.example.com` with TLS Secret `sendora-tls` |
+- **Namespace**: Labels `pod-security.kubernetes.io/enforce`, `audit` and `warn` set to **`restricted`** (since 0.1.5)
+  - Name: `sendora`
+- **ServiceAccount**: Own account with `automountServiceAccountToken: false` and no roles; Sendora does not use the Kubernetes API
+  - Name: `sendora`
+- **PersistentVolumeClaim**: 100Gi, `ReadWriteOnce`, no `storageClassName` (cluster default), mounted at `/data`
+  - Name: `sendora-data`
+- **ConfigMap**: Admin settings as `SENDORA_<SETTING>`, loaded with `envFrom`
+  - Name: `sendora-config`
+- **Deployment**: 1 replica, `Recreate` strategy, details below
+  - Name: `sendora`
+- **Service**: `ClusterIP`, port 80 to container port `http` (8080)
+  - Name: `sendora`
+- **NetworkPolicy**: Denies all ingress and egress in the namespace (since 0.1.5)
+  - Name: `default-deny`
+- **NetworkPolicy**: Ingress on 8080 only from the ingress controller's namespace (**placeholder** `kubernetes.io/metadata.name: ingress-controller-namespace`: replace it before applying); egress to cluster DNS, HTTPS 443 (identity providers) and SMTP 587/465, any address except link-local `169.254.0.0/16`. Needs a CNI that enforces NetworkPolicy
+  - Name: `sendora`
+- **Ingress**: **Commented out**; HTTPS for `sendora.example.com` with TLS Secret `sendora-tls`
+  - Name: `sendora`
 
 Secrets are created separately with `kubectl` and are **never stored in the manifest**:
 
-| Secret | Contents | Used as | Required |
-|---|---|---|---|
-| `sendora-db-key` | the raw 32-byte database key, key name `database.key` | `SENDORA_DB_KEY_FILE=/run/secrets/sendora/database.key` | yes |
-| `sendora-secrets` | for example `smtp-password`, `entra-client-secret` | `SENDORA_SMTP_PASSWORD_FILE`, `SENDORA_PROVIDER_<ID>_CLIENT_SECRET_FILE` | no |
+- **`sendora-db-key`**: the raw 32-byte database key, key name `database.key`
+  - Used as:
+    ```text
+    SENDORA_DB_KEY_FILE=/run/secrets/sendora/database.key
+    ```
+  - Required: yes
+- **`sendora-secrets`**: for example `smtp-password`, `entra-client-secret`
+  - Used as: `SENDORA_SMTP_PASSWORD_FILE`, `SENDORA_PROVIDER_<ID>_CLIENT_SECRET_FILE`
+  - Required: no
 
 ### The Deployment in detail
 
-| Area | Setting |
-|---|---|
-| Replicas and strategy | `replicas: 1`, `strategy: Recreate` (the old pod stops before the new one starts) |
-| Service account | `serviceAccountName: sendora`, `automountServiceAccountToken: false`, `enableServiceLinks: false` |
-| Shutdown | `terminationGracePeriodSeconds: 60` |
-| Pod security context | `runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `fsGroupChangePolicy: OnRootMismatch`, `seccompProfile: RuntimeDefault` |
-| Container security context | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]` |
-| Resources | requests `cpu: 250m`, `memory: 256Mi`, `ephemeral-storage: 256Mi`; limits `cpu: "2"`, `memory: 1Gi`, `ephemeral-storage: 2Gi` (examples, not capacity guarantees) |
-| Environment | `HOST=0.0.0.0`, `PORT=8080`, `DATA_DIR=/data`, `SENDORA_DB_KEY_FILE=/run/secrets/sendora/database.key`, `SENDORA_DB_INITIALIZE=false`, `APP_URL=https://sendora.example.com`, `TZ=UTC`, plus everything in `sendora-config` |
-| Volumes | `data` (the PVC) at `/data`; `tmp` (`emptyDir`, `sizeLimit: 1Gi`) at `/tmp`, needed because the root filesystem is read-only; `database-key` (Secret `sendora-db-key`, `defaultMode: 0440`) read-only at `/run/secrets/sendora`; optional `config-secrets` (Secret `sendora-secrets`) at `/run/secrets/sendora-config` |
-| Startup probe | `GET /api/health`, every 5 s, timeout 3 s, up to 60 failures (5 minutes for start-up and migrations) |
-| Readiness probe | `GET /api/health`, every 10 s, timeout 3 s |
-| Liveness probe | `GET /api/health`, every 30 s, timeout 3 s, 3 failures |
+- **Replicas and strategy**: `replicas: 1`, `strategy: Recreate` (the old pod stops before the new one starts)
+- **Service account**: `serviceAccountName: sendora`, `automountServiceAccountToken: false`, `enableServiceLinks: false`
+- **Shutdown**: `terminationGracePeriodSeconds: 60`
+- **Pod security context**: `runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `fsGroupChangePolicy: OnRootMismatch`, `seccompProfile: RuntimeDefault`
+- **Container security context**: `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]`
+- **Resources**: requests `cpu: 250m`, `memory: 256Mi`, `ephemeral-storage: 256Mi`; limits `cpu: "2"`, `memory: 1Gi`, `ephemeral-storage: 2Gi` (examples, not capacity guarantees)
+- **Environment**: `HOST=0.0.0.0`, `PORT=8080`, `DATA_DIR=/data`, `SENDORA_DB_KEY_FILE=/run/secrets/sendora/database.key`, `SENDORA_DB_INITIALIZE=false`, `APP_URL=https://sendora.example.com`, `TZ=UTC`, plus everything in `sendora-config`
+- **Volumes**: `data` (the PVC) at `/data`; `tmp` (`emptyDir`, `sizeLimit: 1Gi`) at `/tmp`, needed because the root filesystem is read-only; `database-key` (Secret `sendora-db-key`, `defaultMode: 0440`) read-only at `/run/secrets/sendora`; optional `config-secrets` (Secret `sendora-secrets`) at `/run/secrets/sendora-config`
+- **Startup probe**: `GET /api/health`, every 5 s, timeout 3 s, up to 60 failures (5 minutes for start-up and migrations)
+- **Readiness probe**: `GET /api/health`, every 10 s, timeout 3 s
+- **Liveness probe**: `GET /api/health`, every 30 s, timeout 3 s, 3 failures
 
 `/api/health` answers `{"status":"ok"}` while the process serves HTTP. It reports **process health only**: not storage consistency, free capacity, SMTP delivery or the end-to-end HTTPS route. It stays available during a database import (maintenance mode). The Docker `HEALTHCHECK` in the image (`sendora healthcheck`) is ignored by Kubernetes; the probes replace it.
 
@@ -224,10 +236,8 @@ kubectl -n sendora get pvc,pods
 
 ### PVC sizing
 
-| Manifest | Requested size | Notes |
-|---|---|---|
-| Full | 100Gi | An example; size it for your files |
-| Minimal | 2Gi | Enough for a first try; Sendora's storage quota is the real limit |
+- **Full**: An example; size it for your files · Requested size: 100Gi
+- **Minimal**: Enough for a first try; Sendora's storage quota is the real limit · Requested size: 2Gi
 
 The volume holds the encrypted database and its WAL, every shared file (encrypted since 0.1.2), incomplete upload parts, database backups (`backups/`, seven automatic backups by default), branding and background images, and **temporary verified-download snapshots** (a ZIP or file copy made while a download is prepared). Leave headroom for those snapshots and for backups on top of the shared files. Review the CPU and memory limits for your file sizes and concurrency as well.
 
@@ -350,13 +360,16 @@ Things to know:
 
 ## Pod Security levels
 
-| Part | Meets level | Why |
-|---|---|---|
-| Main `sendora` container (both manifests) | **restricted** | non-root, `allowPrivilegeEscalation: false`, all capabilities dropped, `RuntimeDefault` seccomp, only PVC, Secret and `emptyDir` volumes |
-| Full manifest without init container | **restricted** | as above, with `runAsNonRoot: true` at pod level |
-| `volume-owner` init container (either manifest) | **baseline** (or privileged) | runs as root (`runAsNonRoot: false`); the minimal manifest's version adds `CHOWN` and `FOWNER`, which `baseline` allows and `restricted` does not |
-| A `hostPath` volume written directly in the pod spec | **privileged** only | `baseline` refuses hostPath volumes in pods |
-| A hostPath **PersistentVolume** used through a PVC | not checked | Pod Security only inspects the pod spec, which just names the PVC |
+- **Main `sendora` container (both manifests)**: non-root, `allowPrivilegeEscalation: false`, all capabilities dropped, `RuntimeDefault` seccomp, only PVC, Secret and `emptyDir` volumes
+  - Meets level: **restricted**
+- **Full manifest without init container**: as above, with `runAsNonRoot: true` at pod level
+  - Meets level: **restricted**
+- **`volume-owner` init container (either manifest)**: runs as root (`runAsNonRoot: false`); the minimal manifest's version adds `CHOWN` and `FOWNER`, which `baseline` allows and `restricted` does not
+  - Meets level: **baseline** (or privileged)
+- **A `hostPath` volume written directly in the pod spec**: `baseline` refuses hostPath volumes in pods
+  - Meets level: **privileged** only
+- A hostPath **PersistentVolume** used through a PVC: Pod Security only inspects the pod spec, which just names the PVC
+  - Meets level: not checked
 
 So:
 
@@ -417,13 +430,17 @@ The key file must be readable by the operator running this command. Applying the
 
 Sendora checks the key file at every start and refuses to start unless:
 
-| Check | Error when it fails |
-|---|---|
-| `SENDORA_DB_KEY_FILE` is set | `SENDORA_DB_KEY_FILE is required` |
-| The file can be opened | `database key file cannot be opened` |
-| It is a regular file with no group-write and no world permissions (0400, 0440, 0600, 0640 are fine) | `database key must be a restricted regular file` |
-| It is owned by root or by the user running Sendora | `database key file owner is not trusted` |
-| It contains exactly 32 bytes | `database key file must contain exactly 32 raw bytes` |
+- **`SENDORA_DB_KEY_FILE` is set**: `SENDORA_DB_KEY_FILE is required`
+- **The file can be opened**: `database key file cannot be opened`
+- **It is a regular file with no group-write and no world permissions (0400, 0440, 0600, 0640 are fine)**:
+  ```text
+  database key must be a restricted regular file
+  ```
+- **It is owned by root or by the user running Sendora**: `database key file owner is not trusted`
+- **It contains exactly 32 bytes**:
+  ```text
+  database key file must contain exactly 32 raw bytes
+  ```
 
 ### Protect it
 
@@ -617,13 +634,15 @@ The backend stays plain HTTP on port 8080 inside the cluster; HTTPS terminates a
 
 The controller must allow Sendora's transfer pattern. Its defaults are often too small:
 
-| Requirement | Why | Typical value |
-|---|---|---|
-| Request body size at least 64 MiB | Browsers upload in 8 MiB chunks; the API accepts up to 64 MiB per chunk | `100m` |
-| `PATCH` allowed | Upload chunks are sent with `PATCH /api/uploads/{id}/files/{idx}` | |
-| Long read/send timeouts | Download preparation (ZIP, verified snapshots) can take a while; large downloads run for a long time | 10 minutes or more |
-| No request buffering | Chunks should stream to Sendora rather than be spooled to the controller's disk | off |
-| No response buffering or compression of downloads | Downloads must arrive with their exact size and checksum; transformation breaks verification | off |
+- **Request body size at least 64 MiB**: Browsers upload in 8 MiB chunks; the API accepts up to 64 MiB per chunk
+  - Typical value: `100m`
+- **`PATCH` allowed**: Upload chunks are sent with `PATCH /api/uploads/{id}/files/{idx}`
+- **Long read/send timeouts**: Download preparation (ZIP, verified snapshots) can take a while; large downloads run for a long time
+  - Typical value: 10 minutes or more
+- **No request buffering**: Chunks should stream to Sendora rather than be spooled to the controller's disk
+  - Typical value: off
+- **No response buffering or compression of downloads**: Downloads must arrive with their exact size and checksum; transformation breaks verification
+  - Typical value: off
 
 Sendora itself aborts a download when the client stops reading for 60 seconds.
 
@@ -720,10 +739,12 @@ More on version-specific notes: [Upgrades and Backups](Upgrades-and-Backups).
 
 ### What is in a backup
 
-| Backup kind | Contains | Does not contain |
-|---|---|---|
-| Admin → Backups (manual and automatic) | the encrypted database only, stored in `/data/backups/` | shared files, upload parts, branding/background images, the key |
-| Full offline backup of the volume | everything in `/data` | the key, the manifest, Secrets |
+- **Admin → Backups (manual and automatic)**
+  - Contains: the encrypted database only, stored in `/data/backups/`
+  - Does not contain: shared files, upload parts, branding/background images, the key
+- **Full offline backup of the volume**
+  - Contains: everything in `/data`
+  - Does not contain: the key, the manifest, Secrets
 
 Keep **full, protected backups outside the PVC**, together with the deployment configuration and the external Secrets (database key, SMTP and provider secrets). Built-in backups live on the same volume and are lost with it.
 
@@ -836,37 +857,35 @@ kubectl -n sendora logs deploy/sendora
 kubectl -n sendora logs deploy/sendora -c volume-owner   # if you use the init container
 ```
 
-| Symptom | Likely cause and fix |
-|---|---|
-| Pod and PVC stay `Pending`: "no storage class is set" | The cluster has no default StorageClass. Set `storageClassName` on the PVC, mark a class as default, or create a matching PersistentVolume ([No default StorageClass](#no-default-storageclass)). |
-| PVC stays `Pending` although a hostPath PV exists | Size, access mode or `storageClassName` of PV and PVC do not match, or the cluster's default class was assigned to the PVC. Set the same class on both. |
-| Pod `Pending`, "volume node affinity conflict" | The PV is pinned to a node the pod cannot run on (node down, taints). |
-| `chmod /data: operation not permitted` or other permission errors on `/data` | The volume root is not owned by UID 10001. Let the storage administrator fix ownership, or on local clusters (kind, minikube, k3s with local-path) use the `volume-owner` init container ([Volume ownership](#volume-ownership-uid-10001)). |
-| Init container fails with `chown: ... Operation not permitted` | NFS with `root_squash`. Pre-create the export owned by `10001:10001` on the NFS server ([NFS caveats](#nfs-caveats)). |
-| Pod is refused: "violates PodSecurity restricted" | The root init container (or an inline hostPath volume) is not allowed at `restricted`. Remove it and fix ownership through storage, or label the namespace `baseline` ([Pod Security levels](#pod-security-levels)). |
-| Pod is refused: "violates PodSecurity baseline: hostPath volumes" | An inline `hostPath:` volume in the pod spec. Use a hostPath PersistentVolume with a PVC instead. |
-| `SENDORA_DB_KEY_FILE is required` / `database key file cannot be opened` | The variable is missing, or the `sendora-db-key` Secret or its `database.key` item is missing or not mounted. |
-| `database key must be a restricted regular file` | The key file has group-write or world permissions. Mount the Secret with `defaultMode: 0440` (readable through `fsGroup: 10001`). |
-| `database key file owner is not trusted` | The key file is owned neither by root nor by UID 10001 (for example a hostPath key file). |
-| `database key file must contain exactly 32 raw bytes` | The Secret holds hex, base64 text, a password or a trailing newline. Create it from the raw 32-byte file with `--from-file`. |
-| `database missing; explicit initialization required` | New, empty volume (or the wrong volume or `DATA_DIR`). For a genuinely new installation set `SENDORA_DB_INITIALIZE: "true"` once ([First start](#first-start)). If you expected existing data, check the PVC instead. |
-| `database cannot be read with supplied key` | Wrong key for this database. Use the original key; never generate a new one for existing data. |
-| `plaintext database requires offline SQLCipher migration` | An old unencrypted database. Migrate it offline ([Installation from Source](Installation-From-Source#migrating-a-plaintext-database-to-sqlcipher)). |
-| `required SQLCipher 4.20.0 engine unavailable` | A self-built image without the exact SQLCipher 4.20.0 engine. Build from the project's Dockerfile. With 0.1.3 or older this message could also mean a wrong key (since 0.1.4 that is reported as `database cannot be read with supplied key`). |
-| `configuration: SENDORA_...: ...` | A ConfigMap value is invalid, or a `_FILE` variable points to a missing file. The message names the variable. |
-| `invalid trusted proxy "..."` | `SENDORA_TRUSTED_PROXIES` contains something that is not an IP address or CIDR range. |
-| `JWT_SECRET must be at least 32 characters` | A short `JWT_SECRET` is set. Remove it (a secret is generated) or use 32+ characters. |
-| Setup page asks for a code | Read it from the log: `kubectl -n sendora logs deploy/sendora \| grep "setup code"`. It changes on every restart until setup is done. |
-| Sign-in fails after setup through a port-forward | `APP_URL` is HTTPS but you use `http://localhost`. Temporarily set `APP_URL=http://localhost:8080` ([Bootstrap](#bootstrap-through-a-port-forward)). |
-| Sign-in, links or OAuth callbacks use the wrong host | `APP_URL` does not match the public HTTPS address. |
-| Everyone gets blocked or rate limited together | `SENDORA_TRUSTED_PROXIES` is not set behind the Ingress, or the controller itself does not see client addresses. |
-| Uploads fail with HTTP 413 | The Ingress body size limit is below the chunk size. Raise it to at least 64 MiB ([Upload size and timeouts](#upload-size-and-timeouts)). |
-| Large downloads or ZIP preparation break off | Ingress read/send timeouts too short, or response buffering enabled. |
-| Pod restarts during start-up of a large database | The startup probe allows 5 minutes. Raise `failureThreshold` if migrations take longer. |
-| Pod is `OOMKilled` | Raise the memory limit (example: 1Gi). |
-| `/tmp` full or the pod is evicted for ephemeral storage | Raise the `tmp` `emptyDir` `sizeLimit` (example: 1Gi). |
-| ConfigMap change has no effect | Running pods do not reload it: `kubectl -n sendora rollout restart deployment/sendora`. |
-| `ImagePullBackOff` | Tag does not exist, wrong architecture, or the ghcr.io package is private and no `imagePullSecret` is set. |
+- **Pod and PVC stay `Pending`: "no storage class is set"**: The cluster has no default StorageClass. Set `storageClassName` on the PVC, mark a class as default, or create a matching PersistentVolume ([No default StorageClass](#no-default-storageclass)).
+- **PVC stays `Pending` although a hostPath PV exists**: Size, access mode or `storageClassName` of PV and PVC do not match, or the cluster's default class was assigned to the PVC. Set the same class on both.
+- **Pod `Pending`, "volume node affinity conflict"**: The PV is pinned to a node the pod cannot run on (node down, taints).
+- **`chmod /data: operation not permitted` or other permission errors on `/data`**: The volume root is not owned by UID 10001. Let the storage administrator fix ownership, or on local clusters (kind, minikube, k3s with local-path) use the `volume-owner` init container ([Volume ownership](#volume-ownership-uid-10001)).
+- **Init container fails with `chown: ... Operation not permitted`**: NFS with `root_squash`. Pre-create the export owned by `10001:10001` on the NFS server ([NFS caveats](#nfs-caveats)).
+- **Pod is refused: "violates PodSecurity restricted"**: The root init container (or an inline hostPath volume) is not allowed at `restricted`. Remove it and fix ownership through storage, or label the namespace `baseline` ([Pod Security levels](#pod-security-levels)).
+- **Pod is refused: "violates PodSecurity baseline: hostPath volumes"**: An inline `hostPath:` volume in the pod spec. Use a hostPath PersistentVolume with a PVC instead.
+- **`SENDORA_DB_KEY_FILE is required` / `database key file cannot be opened`**: The variable is missing, or the `sendora-db-key` Secret or its `database.key` item is missing or not mounted.
+- **`database key must be a restricted regular file`**: The key file has group-write or world permissions. Mount the Secret with `defaultMode: 0440` (readable through `fsGroup: 10001`).
+- **`database key file owner is not trusted`**: The key file is owned neither by root nor by UID 10001 (for example a hostPath key file).
+- **`database key file must contain exactly 32 raw bytes`**: The Secret holds hex, base64 text, a password or a trailing newline. Create it from the raw 32-byte file with `--from-file`.
+- **`database missing; explicit initialization required`**: New, empty volume (or the wrong volume or `DATA_DIR`). For a genuinely new installation set `SENDORA_DB_INITIALIZE: "true"` once ([First start](#first-start)). If you expected existing data, check the PVC instead.
+- **`database cannot be read with supplied key`**: Wrong key for this database. Use the original key; never generate a new one for existing data.
+- **`plaintext database requires offline SQLCipher migration`**: An old unencrypted database. Migrate it offline ([Installation from Source](Installation-From-Source#migrating-a-plaintext-database-to-sqlcipher)).
+- **`required SQLCipher 4.20.0 engine unavailable`**: A self-built image without the exact SQLCipher 4.20.0 engine. Build from the project's Dockerfile. With 0.1.3 or older this message could also mean a wrong key (since 0.1.4 that is reported as `database cannot be read with supplied key`).
+- **`configuration: SENDORA_...: ...`**: A ConfigMap value is invalid, or a `_FILE` variable points to a missing file. The message names the variable.
+- **`invalid trusted proxy "..."`**: `SENDORA_TRUSTED_PROXIES` contains something that is not an IP address or CIDR range.
+- **`JWT_SECRET must be at least 32 characters`**: A short `JWT_SECRET` is set. Remove it (a secret is generated) or use 32+ characters.
+- **Setup page asks for a code**: Read it from the log: `kubectl -n sendora logs deploy/sendora | grep "setup code"`. It changes on every restart until setup is done.
+- **Sign-in fails after setup through a port-forward**: `APP_URL` is HTTPS but you use `http://localhost`. Temporarily set `APP_URL=http://localhost:8080` ([Bootstrap](#bootstrap-through-a-port-forward)).
+- **Sign-in, links or OAuth callbacks use the wrong host**: `APP_URL` does not match the public HTTPS address.
+- **Everyone gets blocked or rate limited together**: `SENDORA_TRUSTED_PROXIES` is not set behind the Ingress, or the controller itself does not see client addresses.
+- **Uploads fail with HTTP 413**: The Ingress body size limit is below the chunk size. Raise it to at least 64 MiB ([Upload size and timeouts](#upload-size-and-timeouts)).
+- **Large downloads or ZIP preparation break off**: Ingress read/send timeouts too short, or response buffering enabled.
+- **Pod restarts during start-up of a large database**: The startup probe allows 5 minutes. Raise `failureThreshold` if migrations take longer.
+- **Pod is `OOMKilled`**: Raise the memory limit (example: 1Gi).
+- **`/tmp` full or the pod is evicted for ephemeral storage**: Raise the `tmp` `emptyDir` `sizeLimit` (example: 1Gi).
+- **ConfigMap change has no effect**: Running pods do not reload it: `kubectl -n sendora rollout restart deployment/sendora`.
+- **`ImagePullBackOff`**: Tag does not exist, wrong architecture, or the ghcr.io package is private and no `imagePullSecret` is set.
 
 More general problems: [Troubleshooting](Troubleshooting).
 

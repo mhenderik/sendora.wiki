@@ -29,10 +29,10 @@ Records are written **synchronously**. A failed write is retried once, reported 
 
 ## Who can read it
 
-| Who | Where | What |
-|---|---|---|
-| **Auditor** (read-only role, since 0.1.5) | `/audit` (auditors see only the audit log, the access review and their profile) | All categories, export, chain status |
-| **Administrator** | Admin → **Audit log** (same page) | Exactly the same log; administrators cannot switch it off or wipe it |
+- **Auditor** (read-only role, since 0.1.5): All categories, export, chain status
+  - Where: `/audit` (auditors see only the audit log, the access review and their profile)
+- **Administrator**: Exactly the same log; administrators cannot switch it off or wipe it
+  - Where: Admin → **Audit log** (same page)
 
 Auditors are assigned under Admin → Users; the role excludes the administrator role. Nobody can read share content through the log. With `admin_ip_allowlist` set, the audit pages are restricted to the listed addresses as well (see [Accounts and authentication](Accounts-and-Authentication#administrator-safeguards)). API: `GET /api/audit`, `/api/audit/export`, `/api/audit/status` (the older `/api/logs*` routes give administrators the same data).
 
@@ -65,10 +65,10 @@ What it does **not** do: someone who holds the database key and can write the fi
 
 ## Retention and IP addresses
 
-| Setting | Default | Range | Meaning |
-|---|---|---|---|
-| `audit_retention_days` | 90 | 90–365 | Older records are purged. A stored value below 90 is raised to 90 at upgrade, so evidence cannot be wiped by lowering the retention. Changes are audited with old and new value. |
-| `audit_log_ip` | off | Bool | Store the client address in records. Also decides whether a download record keeps the recipient's address; with it off, stored addresses are cleared. |
+- **`audit_retention_days`** (default 90): Older records are purged. A stored value below 90 is raised to 90 at upgrade, so evidence cannot be wiped by lowering the retention. Changes are audited with old and new value.
+  - Range: 90–365
+- **`audit_log_ip`** (default off): Store the client address in records. Also decides whether a download record keeps the recipient's address; with it off, stored addresses are cleared.
+  - Range: Bool
 
 Both are under **Admin → Security → Logging** or in the environment (`SENDORA_AUDIT_RETENTION_DAYS`, `SENDORA_AUDIT_LOG_IP`). Records of an erased account keep the former username until retention removes them (see [Compliance and privacy](Compliance-and-Privacy#personal-data-gdpr)).
 
@@ -76,11 +76,15 @@ Both are under **Admin → Security → Logging** or in the environment (`SENDOR
 
 A copy outside the host survives an attacker who controls the server. Up to three destinations can run at the same time (Admin → Security → Logging, or variables):
 
-| Destination | Setting | Format |
-|---|---|---|
-| **Standard output** | `audit_forward_stdout=true` | One JSON line per record, `{"sendora_audit":{...}}`, for the container log collector |
-| **Syslog** | `audit_forward_syslog=host:port`, `audit_forward_syslog_tls` (default `true`) | RFC 5424 over TCP with octet counting (RFC 6587; RFC 5425 with TLS, certificate verified). Facility 13 (log audit), severity warning for denied/failed, informational otherwise; APP-NAME `sendora`, MSGID `audit` or `chain_head` |
-| **Webhook** | `audit_forward_webhook_url=https://...` | HTTPS `POST` of a JSON array (up to 100 records), TLS verified, no redirects; any 2xx counts as delivered. Bearer token from the file in `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`. Never put credentials in the URL. `http://` only for `localhost` |
+- **Standard output**
+  - Setting: `audit_forward_stdout=true`
+  - Format: One JSON line per record, `{"sendora_audit":{...}}`, for the container log collector
+- **Syslog**
+  - Setting: `audit_forward_syslog=host:port`, `audit_forward_syslog_tls` (default `true`)
+  - Format: RFC 5424 over TCP with octet counting (RFC 6587; RFC 5425 with TLS, certificate verified). Facility 13 (log audit), severity warning for denied/failed, informational otherwise; APP-NAME `sendora`, MSGID `audit` or `chain_head`
+- **Webhook**
+  - Setting: `audit_forward_webhook_url=https://...`
+  - Format: HTTPS `POST` of a JSON array (up to 100 records), TLS verified, no redirects; any 2xx counts as delivered. Bearer token from the file in `SENDORA_AUDIT_FORWARD_WEBHOOK_TOKEN_FILE`. Never put credentials in the URL. `http://` only for `localhost`
 
 **Heartbeat.** At start, every five minutes and at an orderly stop, each destination gets `{"sendora_audit_chain_head":{"last_seq":…,"hash":"…","ts":"…","reason":"start|periodic|stop"}}`. It is not part of the chain. A head that moves backwards, or records missing below it, means the local log was changed or truncated.
 

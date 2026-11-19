@@ -14,13 +14,21 @@ How to translate Sendora's interface and emails at runtime with JSON files, incl
 
 Sendora has two independent translation systems. Both work at runtime without rebuilding, and both are stored in the database (and so in backups).
 
-| | Interface (menus, buttons, messages) | Emails |
-|---|---|---|
-| Admin screen | **Admin → Languages** | **Admin → Email templates** |
-| Built-in languages | English, Dutch, German, French, Spanish | English, Dutch, German, French, Spanish |
-| File name | `sendora-ui-<code>.json` | `sendora-email-<code>.json` |
-| What a user chooses | Menu language (language selector, profile) | Email language (profile; sender's choice for external recipients) |
-| Fallback | stored text → built-in text → English | requested language → English |
+- **Admin screen**
+  - Interface (menus, buttons, messages): **Admin → Languages**
+  - Emails: **Admin → Email templates**
+- **Built-in languages**
+  - Interface (menus, buttons, messages): English, Dutch, German, French, Spanish
+  - Emails: English, Dutch, German, French, Spanish
+- **File name**
+  - Interface (menus, buttons, messages): `sendora-ui-<code>.json`
+  - Emails: `sendora-email-<code>.json`
+- **What a user chooses**
+  - Interface (menus, buttons, messages): Menu language (language selector, profile)
+  - Emails: Email language (profile; sender's choice for external recipients)
+- **Fallback**
+  - Interface (menus, buttons, messages): stored text → built-in text → English
+  - Emails: requested language → English
 
 Adding an interface language does not add an email language, and the other way round. For a complete new language, import both files.
 
@@ -28,19 +36,61 @@ Adding an interface language does not add an email language, and the other way r
 
 The repository folder [`custom-translations/`](https://github.com/mhenderik/sendora/tree/main/custom-translations) contains ready-to-import files. **Nothing in it is bundled in the app**: import a file to add or replace a language.
 
-| Folder | Code | Language | Interface file | Email file |
-|---|---|---|---|---|
-| [`de/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/de) | `de` | Deutsch (completes the built-in German) | all texts | — (built in) |
-| [`fr/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/fr) | `fr` | Français (completes the built-in French) | all texts | — (built in) |
-| [`es/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/es) | `es` | Español (completes the built-in Spanish) | all texts | — (built in) |
-| [`it/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/it) | `it` | Italiano | all texts | all 8 events |
-| [`pt-br/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/pt-br) | `pt-br` | Português (Brasil) | all texts | all 8 events |
-| [`pl/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/pl) | `pl` | Polski | all texts | all 8 events |
-| [`ja/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/ja) | `ja` | 日本語 (Japanese) | all texts | all 8 events |
-| [`fy/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/fy) | `fy` | Frysk (West Frisian) | all texts | all 8 events |
-| [`eo/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/eo) | `eo` | Esperanto | all texts | all 8 events |
-| [`en-pirate/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/en-pirate) | `en-pirate` | Pirate English (just for fun) | all texts | all 8 events |
-| [`tlh/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/tlh) | `tlh` | tlhIngan Hol (Klingon, just for fun) | all texts | all 8 events |
+- **[`de/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/de)**
+  - Code: `de`
+  - Language: Deutsch (completes the built-in German)
+  - Interface file: all texts
+  - Email file: — (built in)
+- **[`fr/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/fr)**
+  - Code: `fr`
+  - Language: Français (completes the built-in French)
+  - Interface file: all texts
+  - Email file: — (built in)
+- **[`es/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/es)**
+  - Code: `es`
+  - Language: Español (completes the built-in Spanish)
+  - Interface file: all texts
+  - Email file: — (built in)
+- **[`it/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/it)**
+  - Code: `it`
+  - Language: Italiano
+  - Interface file: all texts
+  - Email file: all 8 events
+- **[`pt-br/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/pt-br)**
+  - Code: `pt-br`
+  - Language: Português (Brasil)
+  - Interface file: all texts
+  - Email file: all 8 events
+- **[`pl/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/pl)**
+  - Code: `pl`
+  - Language: Polski
+  - Interface file: all texts
+  - Email file: all 8 events
+- **[`ja/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/ja)**
+  - Code: `ja`
+  - Language: 日本語 (Japanese)
+  - Interface file: all texts
+  - Email file: all 8 events
+- **[`fy/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/fy)**
+  - Code: `fy`
+  - Language: Frysk (West Frisian)
+  - Interface file: all texts
+  - Email file: all 8 events
+- **[`eo/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/eo)**
+  - Code: `eo`
+  - Language: Esperanto
+  - Interface file: all texts
+  - Email file: all 8 events
+- **[`en-pirate/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/en-pirate)**
+  - Code: `en-pirate`
+  - Language: Pirate English (just for fun)
+  - Interface file: all texts
+  - Email file: all 8 events
+- **[`tlh/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/tlh)**
+  - Code: `tlh`
+  - Language: tlhIngan Hol (Klingon, just for fun)
+  - Interface file: all texts
+  - Email file: all 8 events
 
 Notes:
 
@@ -102,11 +152,15 @@ So a partial file is fine: missing or empty texts fall back.
 
 ### Built-in languages versus custom languages
 
-| Action | Built-in code (`en`, `nl`, `de`, `fr`, `es`) | Custom code (for example `it`) |
-|---|---|---|
-| Import | Stores per-key **overrides** on top of the bundled translation. The name in the file is ignored; the built-in name is kept. | Creates or replaces the language. |
-| Remove button | **Reset to default**: removes all overrides. | **Delete**: removes the language. Its users switch back to English. |
-| Counts toward the 32-language limit | No | Yes |
+- **Import**
+  - Built-in code (`en`, `nl`, `de`, `fr`, `es`): Stores per-key **overrides** on top of the bundled translation. The name in the file is ignored; the built-in name is kept.
+  - Custom code (for example `it`): Creates or replaces the language.
+- **Remove button**
+  - Built-in code (`en`, `nl`, `de`, `fr`, `es`): **Reset to default**: removes all overrides.
+  - Custom code (for example `it`): **Delete**: removes the language. Its users switch back to English.
+- **Counts toward the 32-language limit**
+  - Built-in code (`en`, `nl`, `de`, `fr`, `es`): No
+  - Custom code (for example `it`): Yes
 
 Imports and deletions are recorded in the [audit log](Audit-Log) (language code and number of texts only). Texts are always shown as plain text, never as HTML.
 
@@ -201,14 +255,12 @@ Email languages cannot be deleted or renamed in the interface.
 
 **Interface languages**
 
-| Method and path | Access | Purpose |
-|---|---|---|
-| `GET /api/ui-languages` | admin | List languages, limit and number of known texts |
-| `GET /api/ui-languages/{code}/export` | admin | Stored texts of one language (overrides only) |
-| `POST /api/ui-languages` | admin | Import `{code, name, translations}`; replaces the stored dictionary |
-| `DELETE /api/ui-languages/{code}` | admin | Delete a custom language, or reset a built-in one |
-| `GET /api/i18n/languages` | public | Codes and names of stored languages (cached 60 s) |
-| `GET /api/i18n/{code}` | public | Stored texts of one language (cached 60 s, ETag-validated) |
+- **`GET /api/ui-languages`**: List languages, limit and number of known texts · Access: admin
+- **`GET /api/ui-languages/{code}/export`**: Stored texts of one language (overrides only) · Access: admin
+- **`POST /api/ui-languages`**: Import `{code, name, translations}`; replaces the stored dictionary · Access: admin
+- **`DELETE /api/ui-languages/{code}`**: Delete a custom language, or reset a built-in one · Access: admin
+- **`GET /api/i18n/languages`**: Codes and names of stored languages (cached 60 s) · Access: public
+- **`GET /api/i18n/{code}`**: Stored texts of one language (cached 60 s, ETag-validated) · Access: public
 
 Built-in texts live in the frontend bundle, so a complete download is assembled in the browser from the bundled texts plus the stored overrides.
 

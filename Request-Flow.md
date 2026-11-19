@@ -36,18 +36,16 @@ All four global middlewares run for **every** request, including static SPA file
 
 [`internal/app/security.go`](https://github.com/mhenderik/sendora/blob/main/internal/app/security.go) → `security`. Steps in source order:
 
-| # | Step | Detail |
-|---|---|---|
-| 1 | Response headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`; `Strict-Transport-Security: max-age=15552000` when the request is HTTPS (`requestHTTPS`) or the configured URL is https (`secureCookies`); `Cache-Control: no-store` for `/api/`. |
-| 2 | JSON only for auth | `POST /api/auth/*` and `POST /api/setup` with a non-empty `Content-Type` other than `application/json` → **415**. |
-| 3 | Cross-origin refusal | For every method except GET/HEAD/OPTIONS: `Sec-Fetch-Site: cross-site` → **403**; an `Origin` header that is not the application origin (`sameOrigin`) → **403**. |
-| 4 | Route class | `routeClass(r)` picks a rate-limit bucket (table below). |
-| 5 | Body read deadline | If there is a body: `SetReadDeadline(now + 30s)` (`requestBodyTimeout`). For `PATCH /api/uploads/...` and `POST /api/backups/import` (up to 4 GiB) the deadline is the transfer idle timeout (60 s) and the body is wrapped in `idleRequestBody`, which renews the deadline on every read and enforces the minimum speed (see [Files, uploads and downloads](Files-Uploads-and-Downloads#transfer-deadlines-and-minimum-speed)). |
-| 6 | IP block | Sensitive classes except `refresh` and `i18n`: a blocked address (`ipBlocked`) → **429** with `Retry-After`. |
-| 7 | Failure recorder | For `login`, `unlock`, `auth` and `mfa` under `/api/auth/mfa/`, a `statusRecorder` wraps the writer; a **401/403** answer counts one failure for the address (`noteIPFailure`). |
-| 8 | Auth slot | Sensitive classes take one of 16 `authSlots` (non-blocking); none free → **429** "too many concurrent authentication requests". |
-| 9 | Rate limit | Sensitive classes: `allowRequest(class+":"+ipBanKey(ip), limit, 1 min)` → **429** with `Retry-After: 60`. |
-| 10 | Download limit | Class `download`: separate bucket, 120/min per address → **429**. |
+1. **Response headers**: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`; `Strict-Transport-Security: max-age=15552000` when the request is HTTPS (`requestHTTPS`) or the configured URL is https (`secureCookies`); `Cache-Control: no-store` for `/api/`.
+2. **JSON only for auth**: `POST /api/auth/*` and `POST /api/setup` with a non-empty `Content-Type` other than `application/json` → **415**.
+3. **Cross-origin refusal**: For every method except GET/HEAD/OPTIONS: `Sec-Fetch-Site: cross-site` → **403**; an `Origin` header that is not the application origin (`sameOrigin`) → **403**.
+4. **Route class**: `routeClass(r)` picks a rate-limit bucket (table below).
+5. **Body read deadline**: If there is a body: `SetReadDeadline(now + 30s)` (`requestBodyTimeout`). For `PATCH /api/uploads/...` and `POST /api/backups/import` (up to 4 GiB) the deadline is the transfer idle timeout (60 s) and the body is wrapped in `idleRequestBody`, which renews the deadline on every read and enforces the minimum speed (see [Files, uploads and downloads](Files-Uploads-and-Downloads#transfer-deadlines-and-minimum-speed)).
+6. **IP block**: Sensitive classes except `refresh` and `i18n`: a blocked address (`ipBlocked`) → **429** with `Retry-After`.
+7. **Failure recorder**: For `login`, `unlock`, `auth` and `mfa` under `/api/auth/mfa/`, a `statusRecorder` wraps the writer; a **401/403** answer counts one failure for the address (`noteIPFailure`).
+8. **Auth slot**: Sensitive classes take one of 16 `authSlots` (non-blocking); none free → **429** "too many concurrent authentication requests".
+9. **Rate limit**: Sensitive classes: `allowRequest(class+":"+ipBanKey(ip), limit, 1 min)` → **429** with `Retry-After: 60`.
+10. **Download limit**: Class `download`: separate bucket, 120/min per address → **429**.
 
 "Sensitive" means a non-empty class other than `download`.
 
@@ -55,11 +53,18 @@ All four global middlewares run for **every** request, including static SPA file
 
 `security` does **not** set a CSP. CSPs are set where content is served:
 
-| Response | CSP | Code |
-|---|---|---|
-| SPA files and `index.html` | `spaCSP` (`script-src 'self'`, `frame-ancestors 'none'`, ...; `style-src` allows `'unsafe-inline'` for Vue style bindings) | `server.go` → `spa` |
-| Logo, favicon, backgrounds | `default-src 'none'; style-src 'unsafe-inline'; sandbox` | `admin.go` → `serveImage` |
-| Inline previews | `default-src 'none'; sandbox` | `shares.go` → `previewShareFile` |
+- **SPA files and `index.html`**
+  - CSP: `spaCSP` (`script-src 'self'`, `frame-ancestors 'none'`, ...; `style-src` allows `'unsafe-inline'` for Vue style bindings)
+  - Code: `server.go` → `spa`
+- **Logo, favicon, backgrounds**
+  - CSP:
+    ```text
+    default-src 'none'; style-src 'unsafe-inline'; sandbox
+    ```
+  - Code: `admin.go` → `serveImage`
+- **Inline previews**
+  - CSP: `default-src 'none'; sandbox`
+  - Code: `shares.go` → `previewShareFile`
 
 API responses are JSON with `nosniff`; downloads are `application/octet-stream` with `Content-Disposition: attachment` (`serveOpenDisk`).
 
@@ -71,18 +76,16 @@ API responses are JSON with `nosniff`; downloads are `application/octet-stream` 
 
 `routeClass` (first match wins; limits are per address and minute):
 
-| Class | Matches | Limit | IP block checked | Failures counted |
-|---|---|---|---|---|
-| `setup` | `/api/setup` | 60 | yes | no |
-| `accept` | `POST /api/reverse-shares/accept` | 60 | yes | no |
-| `unlock` | path ends with `/unlock` | 60 | yes | yes |
-| `oidc` | `/api/auth/oidc/*` | 60 | yes | no |
-| `mfa` | `POST /api/auth/mfa/*` and `POST /api/users/me/mfa/*` | 30 | yes | only `/api/auth/mfa/*` |
-| `refresh` | `POST /api/auth/refresh`, `POST /api/auth/logout` | 240 | no | no |
-| `login` | `POST /api/auth/login` | 60 | yes | yes |
-| `auth` | other `POST /api/auth/*` | 60 | yes | yes |
-| `download` | GET/POST `/api/shares/{id}/download[...]`, `/preview/...` | 120 | no | no |
-| `i18n` | `GET /api/i18n/*` | 120 | no | no |
+- **`setup`** · Matches: `/api/setup` · Limit: 60 · IP block checked: yes · Failures counted: no
+- **`accept`** · Matches: `POST /api/reverse-shares/accept` · Limit: 60 · IP block checked: yes · Failures counted: no
+- **`unlock`** · Matches: path ends with `/unlock` · Limit: 60 · IP block checked: yes · Failures counted: yes
+- **`oidc`** · Matches: `/api/auth/oidc/*` · Limit: 60 · IP block checked: yes · Failures counted: no
+- **`mfa`** · Matches: `POST /api/auth/mfa/*` and `POST /api/users/me/mfa/*` · Limit: 30 · IP block checked: yes · Failures counted: only `/api/auth/mfa/*`
+- **`refresh`** · Matches: `POST /api/auth/refresh`, `POST /api/auth/logout` · Limit: 240 · IP block checked: no · Failures counted: no
+- **`login`** · Matches: `POST /api/auth/login` · Limit: 60 · IP block checked: yes · Failures counted: yes
+- **`auth`** · Matches: other `POST /api/auth/*` · Limit: 60 · IP block checked: yes · Failures counted: yes
+- **`download`** · Matches: GET/POST `/api/shares/{id}/download[...]`, `/preview/...` · Limit: 120 · IP block checked: no · Failures counted: no
+- **`i18n`** · Matches: `GET /api/i18n/*` · Limit: 120 · IP block checked: no · Failures counted: no
 
 Buckets live in `Server.securityBuckets` (max 4096 keys; `evictBuckets` drops expired, then the soonest-expiring quarter). IPv6 addresses are grouped by /64 (`ipBanKey` in `ipban.go`).
 
@@ -134,12 +137,10 @@ if u.IsGuest { ... }
 
 All in `server.go`:
 
-| Helper | Behaviour |
-|---|---|
-| `jout(w, code, v)` | Sets `Content-Type: application/json`, writes status, encodes `v`. |
-| `jerr(w, code, msg)` | `jout(w, code, {"error": msg})`. The message is shown to users and translated by the frontend — see [How to extend](How-To-Extend#add-a-translatable-server-error-message). |
-| `decode(r, &v)` | `json.Decoder` over `http.MaxBytesReader(nil, r.Body, 1 MiB)`. Unknown fields are ignored. |
-| `decodeMailRequest(w, r, &v)` (`mail.go`) | 1 MiB, `DisallowUnknownFields`, rejects trailing JSON. Used by templates, themes, languages. |
+- **`jout(w, code, v)`**: Sets `Content-Type: application/json`, writes status, encodes `v`.
+- **`jerr(w, code, msg)`**: `jout(w, code, {"error": msg})`. The message is shown to users and translated by the frontend — see [How to extend](How-To-Extend#add-a-translatable-server-error-message).
+- **`decode(r, &v)`**: `json.Decoder` over `http.MaxBytesReader(nil, r.Body, 1 MiB)`. Unknown fields are ignored.
+- **`decodeMailRequest(w, r, &v)` (`mail.go`)**: 1 MiB, `DisallowUnknownFields`, rejects trailing JSON. Used by templates, themes, languages.
 
 `putSettings` (`admin.go`) decodes with `UseNumber()` so large quota values are not rounded through `float64`.
 
@@ -147,11 +148,17 @@ All in `server.go`:
 
 `server.go` has four arrays of 64 mutexes, selected by `lockStripe(&locks, key)` (SHA-256 of the key):
 
-| Stripes | Key | Used for |
-|---|---|---|
-| `uploadLocks` | upload session ID | chunk, complete, abort, stale cleanup; `LockUserUploads` takes all 64 during user deletion. |
-| `loginLocks` | user ID | login, MFA steps, password reset, profile/admin user updates. |
-| `identityLocks` | `invite:<token>`, `external-identities`, `mail-languages` | invitation accept, external account creation, language creation. |
-| `verificationLocks` | email | email verification codes. |
+- **`uploadLocks`**
+  - Key: upload session ID
+  - Used for: chunk, complete, abort, stale cleanup; `LockUserUploads` takes all 64 during user deletion.
+- **`loginLocks`**
+  - Key: user ID
+  - Used for: login, MFA steps, password reset, profile/admin user updates.
+- **`identityLocks`**
+  - Key: `invite:<token>`, `external-identities`, `mail-languages`
+  - Used for: invitation accept, external account creation, language creation.
+- **`verificationLocks`**
+  - Key: email
+  - Used for: email verification codes.
 
 Lock order matters: take the stripe first, then `Begin`. Never wait for a stripe while holding a transaction.

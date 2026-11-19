@@ -21,15 +21,13 @@ For container deployments you do not need any of this: see [Docker Deployment](D
 
 ## Requirements
 
-| Requirement | Version / detail |
-|---|---|
-| Go | **1.26 or newer**, as declared in `go.mod` (the Docker builder uses Go 1.26) |
-| Node.js and npm | **Node.js 22**, the Docker and CI build baseline; use the same version locally for consistency |
-| C compiler and `pkg-config` | needed for CGO |
-| SQLCipher | **exactly 4.20.0**, development headers and library, findable through `pkg-config sqlcipher` ([details](#sqlcipher-4200)) |
-| CGO | `CGO_ENABLED=1` is required |
-| `openssl` (optional) | to generate the database key; `sendora-db keygen` works too |
-| Browser | a supported current browser; large browser-verified downloads additionally need a secure context (HTTPS or `localhost`) and File System Access API support |
+- **Go**: **1.26 or newer**, as declared in `go.mod` (the Docker builder uses Go 1.26)
+- **Node.js and npm**: **Node.js 22**, the Docker and CI build baseline; use the same version locally for consistency
+- **C compiler and `pkg-config`**: needed for CGO
+- **SQLCipher**: **exactly 4.20.0**, development headers and library, findable through `pkg-config sqlcipher` ([details](#sqlcipher-4200))
+- **CGO**: `CGO_ENABLED=1` is required
+- **`openssl` (optional)**: to generate the database key; `sendora-db keygen` works too
+- **Browser**: a supported current browser; large browser-verified downloads additionally need a secure context (HTTPS or `localhost`) and File System Access API support
 
 For public registration, password reset and other email, configure a working SMTP server. Public deployments and remote OAuth callbacks need a canonical HTTPS application URL and an HTTPS reverse proxy: the Sendora executable serves plain HTTP and does not provision TLS certificates.
 
@@ -210,12 +208,10 @@ Alternatively, after building the frontend:
 go run .
 ```
 
-| Variable | Default outside containers | Note |
-|---|---|---|
-| `HOST` | `127.0.0.1` | The container image uses `0.0.0.0` |
-| `PORT` | `8080` | |
-| `DATA_DIR` | `./data` | **Relative to the working directory** of the process |
-| `APP_URL` | (empty) | Falls back to the `application_url` admin setting, then to the request's own address |
+- **`HOST`**: The container image uses `0.0.0.0` · Default outside containers: `127.0.0.1`
+- **`PORT`** · Default outside containers: `8080`
+- **`DATA_DIR`**: **Relative to the working directory** of the process · Default outside containers: `./data`
+- **`APP_URL`**: Falls back to the `application_url` admin setting, then to the request's own address · Default outside containers: (empty)
 
 All settings and variables: [Configuration](Configuration).
 
@@ -271,18 +267,16 @@ More on the development workflow: [Development Setup](Development-Setup) and [Fr
 sendora-db keygen|migrate|backup|snapshot-plaintext|verify|verify-files|audit-verify|mfa-reset [flags]
 ```
 
-| Flag | Meaning | Default |
-|---|---|---|
-| `-source` | database file to read (`sendora.db` in the data directory) | none |
-| `-destination` | new output file; must not exist | none |
-| `-key-file` | the external 32-byte key file | value of `SENDORA_DB_KEY_FILE` |
-| `-plaintext` | for `verify` only: the source is a legacy unencrypted database | `false` |
-| `-user` | for `mfa-reset`: the username | none |
-| `-data-dir` | for `verify-files`: the data directory that holds `shares/` | directory of `-source` |
-| `-json` | for `verify-files` (JSON Lines) and `audit-verify` (one JSON object) | `false` |
-| `-names` | for `verify-files`: also print share and file names (sensitive) | `false` |
-| `-all` | for `verify-files`: list every row, not only problems | `false` |
-| `-progress` | for `verify-files`: progress on stderr | only when stderr is a terminal |
+- **`-source`** (default none): database file to read (`sendora.db` in the data directory)
+- **`-destination`** (default none): new output file; must not exist
+- **`-key-file`** (default value of `SENDORA_DB_KEY_FILE`): the external 32-byte key file
+- **`-plaintext`** (default `false`): for `verify` only: the source is a legacy unencrypted database
+- **`-user`** (default none): for `mfa-reset`: the username
+- **`-data-dir`** (default directory of `-source`): for `verify-files`: the data directory that holds `shares/`
+- **`-json`** (default `false`): for `verify-files` (JSON Lines) and `audit-verify` (one JSON object)
+- **`-names`** (default `false`): for `verify-files`: also print share and file names (sensitive)
+- **`-all`** (default `false`): for `verify-files`: list every row, not only problems
+- **`-progress`** (default only when stderr is a terminal): for `verify-files`: progress on stderr
 
 Flags come after the command. Positional arguments are rejected (`unexpected arguments`). On error the tool prints the message to standard error and exits with status 1.
 
@@ -290,16 +284,45 @@ The key file is checked exactly as by the server: a regular file without group-w
 
 ### Commands
 
-| Command | Needs | What it does | Prints |
-|---|---|---|---|
-| `keygen` | `-key-file` | Creates a new 32-byte random key file (mode 0600). Refuses to overwrite an existing file. Use a path outside the data volume and the source tree. | `Key created. Keep a separate protected recovery copy; losing the key makes the database unrecoverable.` |
-| `backup` | `-source`, `-destination`, key | Checks the encrypted source (cipher and SQLite integrity), writes a consistent **encrypted** copy with the **same key** (`sqlcipher_export`) and verifies that schema and contents match and that the copy is encrypted. | `Encrypted backup verified. Preserve the external key separately.` |
-| `verify` | `-source`, key (or `-plaintext`) | Runs cipher integrity (encrypted only), SQLite integrity and foreign-key checks, then prints row counts as JSON. | e.g. `{"files":12,"shares":4,"upload_sessions":0,"users":3}` |
-| `snapshot-plaintext` | `-source`, `-destination` | Makes a verified standalone copy of a **legacy plaintext** database (integrity check, content digest before and after). No key needed. Used as rollback point before migration. | `Verified standalone plaintext rollback snapshot created; protect it as sensitive data.` |
-| `migrate` | `-source`, `-destination`, key | Exports a **plaintext** database into a new **encrypted** database with the key, verifying schema and content equivalence, integrity and encryption. The source is unchanged. | `Encrypted export verified. Source unchanged; no replacement or restart performed.` |
-| `verify-files` | `-source`, key | Checks every stored share file against its database row: header, size, file ID, every chunk tag and the SHA-256; lists files on disk without a row. Reads only. Statuses: `ok`, `plain-legacy`, `bad-header`, `size-mismatch`, `id-mismatch`, `tag-fail@chunkN`, `sha-mismatch`, `missing`. Exit status 1 on any problem or orphan. | only problems and a summary line (row IDs and path hashes, no names unless `-names`) |
-| `audit-verify` | `-source`, key | Verifies the whole tamper-evident audit chain offline. Exit status 1 on a break. | `Audit chain verified: N records, last seq N, checkpoint seq N.` or `Audit chain BROKEN at seq N (reason).` |
-| `mfa-reset` | `-source`, `-user`, key | For the named (non-guest) user, case-insensitive: removes all TOTP authenticators, recovery codes and passkeys/security keys, signs out all sessions (refresh tokens), and clears login failures and lockout. Writes to the database. | `All multi-factor factors and sessions of the user were removed. Stop the application before running this offline step.` |
+- **`keygen`**: Creates a new 32-byte random key file (mode 0600). Refuses to overwrite an existing file. Use a path outside the data volume and the source tree.
+  - Needs: `-key-file`
+  - Prints:
+    ```text
+    Key created. Keep a separate protected recovery copy; losing the key makes the database unrecoverable.
+    ```
+- **`backup`**: Checks the encrypted source (cipher and SQLite integrity), writes a consistent **encrypted** copy with the **same key** (`sqlcipher_export`) and verifies that schema and contents match and that the copy is encrypted.
+  - Needs: `-source`, `-destination`, key
+  - Prints:
+    ```text
+    Encrypted backup verified. Preserve the external key separately.
+    ```
+- **`verify`**: Runs cipher integrity (encrypted only), SQLite integrity and foreign-key checks, then prints row counts as JSON.
+  - Needs: `-source`, key (or `-plaintext`)
+  - Prints: e.g. `{"files":12,"shares":4,"upload_sessions":0,"users":3}`
+- **`snapshot-plaintext`**: Makes a verified standalone copy of a **legacy plaintext** database (integrity check, content digest before and after). No key needed. Used as rollback point before migration.
+  - Needs: `-source`, `-destination`
+  - Prints:
+    ```text
+    Verified standalone plaintext rollback snapshot created; protect it as sensitive data.
+    ```
+- **`migrate`**: Exports a **plaintext** database into a new **encrypted** database with the key, verifying schema and content equivalence, integrity and encryption. The source is unchanged.
+  - Needs: `-source`, `-destination`, key
+  - Prints:
+    ```text
+    Encrypted export verified. Source unchanged; no replacement or restart performed.
+    ```
+- **`verify-files`**: Checks every stored share file against its database row: header, size, file ID, every chunk tag and the SHA-256; lists files on disk without a row. Reads only. Statuses: `ok`, `plain-legacy`, `bad-header`, `size-mismatch`, `id-mismatch`, `tag-fail@chunkN`, `sha-mismatch`, `missing`. Exit status 1 on any problem or orphan.
+  - Needs: `-source`, key
+  - Prints: only problems and a summary line (row IDs and path hashes, no names unless `-names`)
+- **`audit-verify`**: Verifies the whole tamper-evident audit chain offline. Exit status 1 on a break.
+  - Needs: `-source`, key
+  - Prints: `Audit chain verified: N records, last seq N, checkpoint seq N.` or `Audit chain BROKEN at seq N (reason).`
+- **`mfa-reset`**: For the named (non-guest) user, case-insensitive: removes all TOTP authenticators, recovery codes and passkeys/security keys, signs out all sessions (refresh tokens), and clears login failures and lockout. Writes to the database.
+  - Needs: `-source`, `-user`, key
+  - Prints:
+    ```text
+    All multi-factor factors and sessions of the user were removed. Stop the application before running this offline step.
+    ```
 
 Other error messages: `source is required`, `destination is required`, `user is required`, `key-file is required; use a path outside the data volume and source tree`, `unknown command`, plus the key file errors listed under [Troubleshooting](#troubleshooting).
 
@@ -412,24 +435,22 @@ These are automated implementation checks, not a penetration test or a complete 
 
 ## Troubleshooting
 
-| Symptom | Cause and fix |
-|---|---|
-| Build error about `web/dist` / `pattern all:web/dist: no matching files found` | Build the frontend first: `npm --prefix web run build` |
-| `Package sqlcipher was not found in the pkg-config search path` | SQLCipher not installed or `PKG_CONFIG_PATH` not set |
-| `cgo: C compiler ... not found` or a pure-Go build | Install a C compiler and set `CGO_ENABLED=1` |
-| Build refused with `-tags libsqlite3` | Not supported; build without that tag |
-| `required SQLCipher 4.20.0 engine unavailable` | The linked or loaded library is not SQLCipher 4.20.0 (check `pkg-config --modversion sqlcipher` and which `libsqlcipher` the runtime linker finds) |
-| `SENDORA_DB_KEY_FILE is required` | Export the key path |
-| `database key file cannot be opened` | Wrong path, or the file is not readable by your user |
-| `database key must be a restricted regular file` | The key has group-write or world permissions: `chmod 600` |
-| `database key file owner is not trusted` | The key is owned neither by root nor by your user |
-| `database key file must contain exactly 32 raw bytes` | Hex/base64 text or a trailing newline; create it with `sendora-db keygen` or `openssl rand 32` |
-| `database missing; explicit initialization required` | New data directory (or a different working directory than before). For a new installation start once with `SENDORA_DB_INITIALIZE=true`. |
-| `database cannot be read with supplied key` | Wrong key for this database |
-| `plaintext database requires offline SQLCipher migration` | See [Migrating a plaintext database](#migrating-a-plaintext-database-to-sqlcipher) |
-| `JWT_SECRET must be at least 32 characters` / `JWT_SECRET is too predictable` | Unset `JWT_SECRET` (a secret is then generated) or use a long random value (`openssl rand -hex 32`) |
-| Setup page asks for a code | The `first-run setup code` line in the server output |
-| Sign-in fails with Vite | `APP_URL` does not match `http://localhost:5173` |
+- **Build error about `web/dist` / `pattern all:web/dist: no matching files found`**: Build the frontend first: `npm --prefix web run build`
+- **`Package sqlcipher was not found in the pkg-config search path`**: SQLCipher not installed or `PKG_CONFIG_PATH` not set
+- **`cgo: C compiler ... not found` or a pure-Go build**: Install a C compiler and set `CGO_ENABLED=1`
+- **Build refused with `-tags libsqlite3`**: Not supported; build without that tag
+- **`required SQLCipher 4.20.0 engine unavailable`**: The linked or loaded library is not SQLCipher 4.20.0 (check `pkg-config --modversion sqlcipher` and which `libsqlcipher` the runtime linker finds)
+- **`SENDORA_DB_KEY_FILE is required`**: Export the key path
+- **`database key file cannot be opened`**: Wrong path, or the file is not readable by your user
+- **`database key must be a restricted regular file`**: The key has group-write or world permissions: `chmod 600`
+- **`database key file owner is not trusted`**: The key is owned neither by root nor by your user
+- **`database key file must contain exactly 32 raw bytes`**: Hex/base64 text or a trailing newline; create it with `sendora-db keygen` or `openssl rand 32`
+- **`database missing; explicit initialization required`**: New data directory (or a different working directory than before). For a new installation start once with `SENDORA_DB_INITIALIZE=true`.
+- **`database cannot be read with supplied key`**: Wrong key for this database
+- **`plaintext database requires offline SQLCipher migration`**: See [Migrating a plaintext database](#migrating-a-plaintext-database-to-sqlcipher)
+- **`JWT_SECRET must be at least 32 characters` / `JWT_SECRET is too predictable`**: Unset `JWT_SECRET` (a secret is then generated) or use a long random value (`openssl rand -hex 32`)
+- **Setup page asks for a code**: The `first-run setup code` line in the server output
+- **Sign-in fails with Vite**: `APP_URL` does not match `http://localhost:5173`
 
 More: [Troubleshooting](Troubleshooting).
 

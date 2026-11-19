@@ -21,14 +21,12 @@ There is no `npm test` script; Node's built-in runner is used directly.
 
 ## Go test packages
 
-| Package | What is tested |
-|---|---|
-| `internal/app` (≈ 75 test files) | HTTP API end to end through `httptest`: auth, MFA/WebAuthn, shares, uploads, quotas, mail, imports, settings, hardening; audit log, tampering and forwarding (`audit_test.go`, `tamper_audit_test.go`, `audit_ops_test.go`), step-up, sessions, password screening and rotation, GDPR, terms, admin allowlist. `route_access_test.go` lists **every route** of the real router with its intended access policy and calls each as every principal (anonymous, user, guest, auditor, admin); a route without an entry fails the test. |
-| `internal/store` | schema, migrations, SQLCipher open/verify, import sanitising, mail defaults, UI languages, audit chain and purge, password policy migration, `verify_files` |
-| `internal/filecrypt` | file format v1/v2, test vectors (`testdata/vectors.json`, also checked by `docs/tools/verify_vectors.py`), fuzz and property tests of the reader |
-| `internal/webauthnlite` | CBOR/COSE parsing, WebAuthn verification |
-| `cmd/sendora-db` | offline tool commands |
-| root (`main_test.go`) | `env()` defaults, e.g. the safe default bind host `127.0.0.1` |
+- **`internal/app` (≈ 75 test files)**: HTTP API end to end through `httptest`: auth, MFA/WebAuthn, shares, uploads, quotas, mail, imports, settings, hardening; audit log, tampering and forwarding (`audit_test.go`, `tamper_audit_test.go`, `audit_ops_test.go`), step-up, sessions, password screening and rotation, GDPR, terms, admin allowlist. `route_access_test.go` lists **every route** of the real router with its intended access policy and calls each as every principal (anonymous, user, guest, auditor, admin); a route without an entry fails the test.
+- **`internal/store`**: schema, migrations, SQLCipher open/verify, import sanitising, mail defaults, UI languages, audit chain and purge, password policy migration, `verify_files`
+- **`internal/filecrypt`**: file format v1/v2, test vectors (`testdata/vectors.json`, also checked by `docs/tools/verify_vectors.py`), fuzz and property tests of the reader
+- **`internal/webauthnlite`**: CBOR/COSE parsing, WebAuthn verification
+- **`cmd/sendora-db`**: offline tool commands
+- **root (`main_test.go`)**: `env()` defaults, e.g. the safe default bind host `127.0.0.1`
 
 ## The API test harness (`internal/app/app_test.go`)
 
@@ -49,30 +47,26 @@ func newEnv(t *testing.T) *env {
 }
 ```
 
-| Detail | Why |
-|---|---|
-| `store.Open(t.TempDir())` | A fresh **unencrypted** SQLCipher database per test (nil key). Encrypted scenarios use `newEncEnv` in `db_import_test.go` (`store.OpenEncrypted` with a fixed test key). |
-| `fstest.MapFS` with only `index.html` | The real frontend is not embedded. Endpoints that read `i18n-keys/*.json` need their own `MapFS` (see `ui_languages_test.go`). |
-| `SENDORA_DISABLE_IP_BANS=true` | Many tests produce failed sign-ins; address blocking (`ipBansEnabled()` in `ipban.go`) would block `127.0.0.1` and break later requests. Tests of blocking itself set it back to `""` with `t.Setenv` (`ipban_test.go`, `bugfix_test.go`). |
-| `s.rateWindow = time.Hour` | Rate limits normally use a one-minute window (`security.go`). Failed sign-ins are deliberately slow, so on a slow CI machine a budget could reset in the middle of a test and the expected `429` never arrives. |
-| `s.RunDownloadMail(ctx)` | Starts the download-notification worker; cancelled by `t.Cleanup`. |
-| `init()` sets `setupCodeLog` to a no-op | Otherwise every test prints its own throwaway setup code. |
+- **`store.Open(t.TempDir())`**: A fresh **unencrypted** SQLCipher database per test (nil key). Encrypted scenarios use `newEncEnv` in `db_import_test.go` (`store.OpenEncrypted` with a fixed test key).
+- **`fstest.MapFS` with only `index.html`**: The real frontend is not embedded. Endpoints that read `i18n-keys/*.json` need their own `MapFS` (see `ui_languages_test.go`).
+- **`SENDORA_DISABLE_IP_BANS=true`**: Many tests produce failed sign-ins; address blocking (`ipBansEnabled()` in `ipban.go`) would block `127.0.0.1` and break later requests. Tests of blocking itself set it back to `""` with `t.Setenv` (`ipban_test.go`, `bugfix_test.go`).
+- **`s.rateWindow = time.Hour`**: Rate limits normally use a one-minute window (`security.go`). Failed sign-ins are deliberately slow, so on a slow CI machine a budget could reset in the middle of a test and the expected `429` never arrives.
+- **`s.RunDownloadMail(ctx)`**: Starts the download-notification worker; cancelled by `t.Cleanup`.
+- **`init()` sets `setupCodeLog` to a no-op**: Otherwise every test prints its own throwaway setup code.
 
 Because `t.Setenv` is used, tests that call `newEnv` cannot use `t.Parallel()`.
 
 ### Helpers
 
-| Helper | Does |
-|---|---|
-| `e.do(method, path, token, body, hdr...)` | Sends a request. `body` may be `nil`, `[]byte`, `io.Reader` or anything JSON-encodable; `Content-Type: application/json` is set only for `map[string]any`. `hdr` is name/value pairs. Returns `resp{Code, Body, Hdr}`. |
-| `e.want(r, code, what)` | Fails with status and body when the code differs. |
-| `r.J()`, `r.S(key)` | Decode the JSON body / one field as string. |
-| `e.setup()` | `POST /api/setup` with `e.s.setupCode`; returns the admin access token. |
-| `e.mkUser(adminTok, name, isAdmin)` | Creates a user (password `password123`) and returns its token. |
-| `e.share(tok, files, opts)` | Creates an upload, sends each file in one chunk, completes it; returns the complete response. |
-| `newSMTP(t)`, `e.useSMTP(sink)`, `sink.wait(t, text)` | In-process fake SMTP server on `127.0.0.1:0`; `wait` decodes quoted-printable and polls for a message containing `text`. |
-| `liftDownloadMailThrottle(t)` (`hardening_helpers_test.go`) | Sets the download-mail minimum interval to 0 for the test. |
-| Others | `e.setSettings`, `e.errMsg` (`account_policy_test.go`), `e.login`, `e.enrollTOTP` (`mfa_test.go`), `e.mkProvider`, `e.wantErr` (`local_login_test.go`), WebAuthn helpers with a virtual authenticator (`mfa_webauthn_test.go`). |
+- **`e.do(method, path, token, body, hdr...)`**: Sends a request. `body` may be `nil`, `[]byte`, `io.Reader` or anything JSON-encodable; `Content-Type: application/json` is set only for `map[string]any`. `hdr` is name/value pairs. Returns `resp{Code, Body, Hdr}`.
+- **`e.want(r, code, what)`**: Fails with status and body when the code differs.
+- **`r.J()`, `r.S(key)`**: Decode the JSON body / one field as string.
+- **`e.setup()`**: `POST /api/setup` with `e.s.setupCode`; returns the admin access token.
+- **`e.mkUser(adminTok, name, isAdmin)`**: Creates a user (password `password123`) and returns its token.
+- **`e.share(tok, files, opts)`**: Creates an upload, sends each file in one chunk, completes it; returns the complete response.
+- **`newSMTP(t)`, `e.useSMTP(sink)`, `sink.wait(t, text)`**: In-process fake SMTP server on `127.0.0.1:0`; `wait` decodes quoted-printable and polls for a message containing `text`.
+- **`liftDownloadMailThrottle(t)` (`hardening_helpers_test.go`)**: Sets the download-mail minimum interval to 0 for the test.
+- **Others**: `e.setSettings`, `e.errMsg` (`account_policy_test.go`), `e.login`, `e.enrollTOTP` (`mfa_test.go`), `e.mkProvider`, `e.wantErr` (`local_login_test.go`), WebAuthn helpers with a virtual authenticator (`mfa_webauthn_test.go`).
 
 Test data uses `example.com` / `x.io` style addresses; keep it that way (no real hosts or personal data).
 
@@ -125,19 +119,17 @@ Direct `e.s.St.DB` queries in tests are fine, but read them **between** requests
 
 Plain `node:test` + `node:assert/strict`, no browser, no Vue. They import only framework-free modules; browser APIs are mocked where needed (e.g. `download.test.mjs`).
 
-| File | Covers |
-|---|---|
-| `checksum.test.mjs` | SHA-256 test vectors, cancellation |
-| `download.test.mjs` | verified download with mocked `fetch`/File System Access API |
-| `upload-selection.test.mjs` | hidden/temporary file filtering for folder uploads |
-| `idle.test.mjs` | inactivity monitor with a fake clock and storage, cross-tab activity, busy transfers |
-| `i18n.test.mjs` | `keys.json` up to date, Dutch complete, placeholders, custom-translations examples |
-| `ui-language.test.mjs` | lookup order, import parsing and limits |
-| `qr.test.mjs` | QR structure, Reed–Solomon, capacity |
-| `mfa.test.mjs`, `quota.test.mjs`, `sharepolicy.test.mjs`, `dbimport.test.mjs`, `theme-bundle.test.mjs` | the corresponding helpers |
-| `audit-view.test.mjs`, `access-review.test.mjs` | audit log filters, paging and export parameters; access-review formatting |
-| `stepup.test.mjs`, `mfa-prompt.test.mjs`, `password-expiry.test.mjs` | step-up retry, two-step reminder timing, password expiry banner |
-| `focus-trap.test.mjs`, `nav.test.mjs`, `contrast.test.mjs`, `theme-draft.test.mjs`, `content-disposition.test.mjs`, `folder-tree.test.mjs`, `dynamic-messages.test.mjs` | dialog focus, navigation per role, theme contrast ratios and drafts, download file names, upload folder tree, translated dynamic messages |
+- **`checksum.test.mjs`**: SHA-256 test vectors, cancellation
+- **`download.test.mjs`**: verified download with mocked `fetch`/File System Access API
+- **`upload-selection.test.mjs`**: hidden/temporary file filtering for folder uploads
+- **`idle.test.mjs`**: inactivity monitor with a fake clock and storage, cross-tab activity, busy transfers
+- **`i18n.test.mjs`**: `keys.json` up to date, Dutch complete, placeholders, custom-translations examples
+- **`ui-language.test.mjs`**: lookup order, import parsing and limits
+- **`qr.test.mjs`**: QR structure, Reed–Solomon, capacity
+- **`mfa.test.mjs`, `quota.test.mjs`, `sharepolicy.test.mjs`, `dbimport.test.mjs`, `theme-bundle.test.mjs`**: the corresponding helpers
+- **`audit-view.test.mjs`, `access-review.test.mjs`**: audit log filters, paging and export parameters; access-review formatting
+- **`stepup.test.mjs`, `mfa-prompt.test.mjs`, `password-expiry.test.mjs`**: step-up retry, two-step reminder timing, password expiry banner
+- **`focus-trap.test.mjs`, `nav.test.mjs`, `contrast.test.mjs`, `theme-draft.test.mjs`, `content-disposition.test.mjs`, `folder-tree.test.mjs`, `dynamic-messages.test.mjs`**: dialog focus, navigation per role, theme contrast ratios and drafts, download file names, upload folder tree, translated dynamic messages
 
 To test new frontend logic, move it into a `.mjs` module without Vue imports (use `tr`/`terr` from `i18n/mark.mjs`, not `i18n/index.js`, which imports Vue and JSON) and add a `<name>.test.mjs`. The glob picks it up automatically, in CI too.
 
@@ -167,14 +159,30 @@ The automated suite has no browser end-to-end tests. [Installation: From source]
 
 ## Common pitfalls
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| Test or request hangs until the 40-minute timeout | Second database call while `rows` or a transaction holds the only connection (`SetMaxOpenConns(1)`, `internal/store/cipher.go`) | Close rows before the next call; use `tx` inside transactions; read settings before `Begin()` (see `refresh` in `internal/app/auth.go`) |
-| Rate-limit test gets no `429` on CI | One-minute window reset during slow sign-ins | Use `newEnv` (sets `rateWindow`) or set `s.rateWindow` yourself |
-| Later requests in a test return `403`/blocked | Address blocking triggered | Keep `SENDORA_DISABLE_IP_BANS=true` unless you test blocking |
-| Flaky timing assertions | Deliberate delays (equal login timing, failed-login slowdown), background workers | Assert on state, poll with a bound (like `smtpSink.wait`), avoid `time.Sleep`-based expectations |
-| `required SQLCipher 4.20.0 engine unavailable` | Wrong or system SQLite linked | Fix `PKG_CONFIG_PATH` or use the toolchain container |
-| `pattern all:web/dist: no matching files found` | Frontend not built | `npm --prefix web run build` |
-| `keys.json matches the keys…` fails | New `t('…')` without running the extractor | `node web/scripts/i18n-keys.mjs` |
-| `nl: every key is translated` fails | New key or new static server message without Dutch text | Add it to `web/src/i18n/nl.json` |
-| A test passes locally as root but fails on CI (or the reverse) | Permission-based tests | Run as a normal user |
+- **Test or request hangs until the 40-minute timeout**
+  - Cause: Second database call while `rows` or a transaction holds the only connection (`SetMaxOpenConns(1)`, `internal/store/cipher.go`)
+  - Fix: Close rows before the next call; use `tx` inside transactions; read settings before `Begin()` (see `refresh` in `internal/app/auth.go`)
+- **Rate-limit test gets no `429` on CI**
+  - Cause: One-minute window reset during slow sign-ins
+  - Fix: Use `newEnv` (sets `rateWindow`) or set `s.rateWindow` yourself
+- **Later requests in a test return `403`/blocked**
+  - Cause: Address blocking triggered
+  - Fix: Keep `SENDORA_DISABLE_IP_BANS=true` unless you test blocking
+- **Flaky timing assertions**
+  - Cause: Deliberate delays (equal login timing, failed-login slowdown), background workers
+  - Fix: Assert on state, poll with a bound (like `smtpSink.wait`), avoid `time.Sleep`-based expectations
+- **`required SQLCipher 4.20.0 engine unavailable`**
+  - Cause: Wrong or system SQLite linked
+  - Fix: Fix `PKG_CONFIG_PATH` or use the toolchain container
+- **`pattern all:web/dist: no matching files found`**
+  - Cause: Frontend not built
+  - Fix: `npm --prefix web run build`
+- **`keys.json matches the keys…` fails**
+  - Cause: New `t('…')` without running the extractor
+  - Fix: `node web/scripts/i18n-keys.mjs`
+- **`nl: every key is translated` fails**
+  - Cause: New key or new static server message without Dutch text
+  - Fix: Add it to `web/src/i18n/nl.json`
+- **A test passes locally as root but fails on CI (or the reverse)**
+  - Cause: Permission-based tests
+  - Fix: Run as a normal user
