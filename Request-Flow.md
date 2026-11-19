@@ -39,7 +39,7 @@ All four global middlewares run for **every** request, including static SPA file
 1. **Response headers**: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`; `Strict-Transport-Security: max-age=15552000` when the request is HTTPS (`requestHTTPS`) or the configured URL is https (`secureCookies`); `Cache-Control: no-store` for `/api/`.
 2. **JSON only for auth**: `POST /api/auth/*` and `POST /api/setup` with a non-empty `Content-Type` other than `application/json` → **415**.
 3. **Cross-origin refusal**: For every method except GET/HEAD/OPTIONS: `Sec-Fetch-Site: cross-site` → **403**; an `Origin` header that is not the application origin (`sameOrigin`) → **403**.
-4. **Route class**: `routeClass(r)` picks a rate-limit bucket (list below).
+4. **Route class**: `routeClass(r)` picks a rate-limit bucket (table below).
 5. **Body read deadline**: If there is a body: `SetReadDeadline(now + 30s)` (`requestBodyTimeout`). For `PATCH /api/uploads/...` and `POST /api/backups/import` (up to 4 GiB) the deadline is the transfer idle timeout (60 s) and the body is wrapped in `idleRequestBody`, which renews the deadline on every read and enforces the minimum speed (see [Files, uploads and downloads](Files-Uploads-and-Downloads#transfer-deadlines-and-minimum-speed)).
 6. **IP block**: Sensitive classes except `refresh` and `i18n`: a blocked address (`ipBlocked`) → **429** with `Retry-After`.
 7. **Failure recorder**: For `login`, `unlock`, `auth` and `mfa` under `/api/auth/mfa/`, a `statusRecorder` wraps the writer; a **401/403** answer counts one failure for the address (`noteIPFailure`).
