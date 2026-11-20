@@ -828,11 +828,13 @@ Since 0.2.0 one Sendora pod can serve many organisations ([Multi-tenant](Multi-T
 | Service | `sendora` | ClusterIP, port 80 → 8080 |
 | Certificate | `sendora-wildcard` | cert-manager, `sendora.example.com` and `*.sendora.example.com`, DNS-01 `ClusterIssuer` |
 | Ingress | `sendora` | Host `*.sendora.example.com` with the wildcard TLS secret; add a host and certificate per custom domain (HTTP-01 works for those) |
+| NetworkPolicy | `default-deny`, `sendora` | Deny everything, then allow ingress on 8080 from the ingress controller's namespace (**placeholder** `ingress-controller-namespace`: replace it) and egress to cluster DNS, TCP 443 (sign-in providers, webhooks, object storage) and SMTP 587/465, never to link-local addresses |
 
 ```sh
 kubectl create namespace sendora
 kubectl -n sendora create secret generic sendora-db-key --from-file=database.key=./database.key
 kubectl -n sendora create secret generic sendora-platform-smtp --from-literal=password='...'
+# replace the ingress-controller namespace placeholder in the NetworkPolicy first
 kubectl apply -f deploy/kubernetes-multi-tenant.yaml       # first start: SENDORA_DB_INITIALIZE "true"
 kubectl -n sendora logs deploy/sendora | grep "platform console setup code"
 # open https://admin.sendora.example.com and create the first platform administrator
@@ -842,7 +844,7 @@ kubectl -n sendora logs deploy/sendora | grep "platform console setup code"
 |---|---|
 | DNS | A wildcard record `*.sendora.example.com` to the ingress controller (covers `admin.`); custom domains need their own record plus the TXT verification record. |
 | Master key | Encrypts nothing directly; every tenant's database key is derived from it. Losing it loses all tenants: keep a protected recovery copy. |
-| NetworkPolicy | The multi-tenant example has none; reuse the `default-deny` and `sendora` policies of `deploy/kubernetes.yaml` (same labels) and allow egress to SMTP, identity providers and object stores. |
+| Wider egress | Organisations choose their own storage and mail servers: a store on another port (for example MinIO on 9000), syslog on 6514 or SMTP on 25 needs an extra egress rule. Wider egress does not open the platform's network to tenants: the SSRF guard still refuses private, loopback, link-local, CGNAT and metadata targets that a tenant configures, unless the platform allows private targets for that tenant. |
 | Restart | *Restart now* in the console re-executes the process inside the pod (`SENDORA_RESTART_MODE=exec`, default). With `exit` the container exits with code 75 and Kubernetes restarts it. |
 | Converting an existing deployment | Use Admin → Multi-tenant in the running single-tenant pod, then switch the Ingress to the wildcard host and certificate before restarting; or run `sendora-db tenant-import` in a one-off pod with the server scaled to 0 ([offline maintenance](#offline-maintenance-with-sendora-db)). |
 | Offline commands | `sendora-db platform-admin-reset`, `tenant-import`, and `verify`/`verify-files`/`audit-verify` with `-tenant <id>` run in the same kind of one-off pod as the other offline commands. |

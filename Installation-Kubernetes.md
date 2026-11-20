@@ -100,7 +100,7 @@ One pod can serve many organisations on `<slug>.<base domain>` with a platform c
 | Step | Action |
 |---|---|
 | 1 | Point a wildcard DNS record `*.sendora.example.com` to the ingress controller and have cert-manager issue a wildcard certificate (DNS-01). |
-| 2 | Replace `sendora.example.com` in the manifest; set `SENDORA_TRUSTED_PROXIES` to the ingress controller's range. |
+| 2 | Replace `sendora.example.com` in the manifest; set `SENDORA_TRUSTED_PROXIES` to the ingress controller's range; replace the ingress-controller namespace placeholder in the `sendora` NetworkPolicy. |
 | 3 | Create the `sendora-db-key` Secret (the master key) and, for the platform SMTP server, `sendora-platform-smtp`. |
 | 4 | Apply with `SENDORA_DB_INITIALIZE: "true"` for the first start only; read `platform console setup code` from the pod log. |
 | 5 | Open `https://admin.sendora.example.com`, create the first platform administrator and enrol an authenticator, then create tenants. |
