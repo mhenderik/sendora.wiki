@@ -133,6 +133,8 @@ These measures, bounded work queues and the integrity checks are **not a complet
 - **No antivirus, no bandwidth quota**, and no guarantee of external mail or provider availability.
 - **Disk capacity**: per-user quotas cover stored and reserved bytes only. Upload staging, download snapshots and backups still compete for disk space; plan capacity separately.
 - **Public operation** needs privacy and retention policies, abuse handling, monitoring, capacity limits, protected backups, tested restores, dependency updates, and validation of your real SMTP and OAuth integrations.
+- **Object storage** (0.2.0): files are encrypted before upload and objects have random names, but the provider sees object sizes, times and access patterns, and keeps deleted objects as long as its versioning or soft delete retains them. Keep buckets private, TLS-only and least-privilege ([Storage backends](Storage-Backends#recommended-bucket-settings)).
+- **Multi-tenant mode** (0.2.0): tenants are isolated from each other and from the platform console, **not from the host operator**, who holds the master key. With `platform_mfa_required=false` a stolen console password controls every tenant. See [Multi-tenant](Multi-Tenant#security-and-isolation).
 - **The database key** (`SENDORA_DB_KEY_FILE`) is the only secret that cannot be regenerated: losing it makes the database, its backups and the encrypted share files unreadable. Keep a separate, protected copy and never commit it.
 - The name "Sendora" has not been checked for trademark or domain availability.
 
@@ -158,7 +160,7 @@ gh attestation verify oci://ghcr.io/mhenderik/sendora:<version> -R mhenderik/sen
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
-A successful check proves the image was built from this repository's release workflow for a version tag; it says nothing about whether the code is free of vulnerabilities. In Kubernetes, pin the verified digest (`image: ghcr.io/mhenderik/sendora:0.1.5@sha256:<digest>`).
+A successful check proves the image was built from this repository's release workflow for a version tag; it says nothing about whether the code is free of vulnerabilities. In Kubernetes, pin the verified digest (`image: ghcr.io/mhenderik/sendora:0.2.0@sha256:<digest>`).
 
 The image is based on Debian 13 "trixie" with base images pinned by digest, has no setuid/setgid programs and no sqlcipher shell, and uses `sendora healthcheck` instead of wget. CI runs govulncheck, npm audit, CodeQL, an image smoke test and a weekly Trivy scan; Dependabot keeps dependencies, base images and actions (pinned to commit SHAs) current. See [VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md](https://github.com/mhenderik/sendora/blob/main/docs/compliance/VULNERABILITY-AND-DEPENDENCY-MANAGEMENT.md).
 
@@ -168,7 +170,7 @@ These are documented, deliberate decisions, not undisclosed bugs:
 
 - **Account lockout**: anyone who knows a username can lock that account's password sign-in for 15 minutes. Administrators can unlock it.
 - **Invite tokens** are stored in the database in plain text (the database itself is encrypted).
-- **Outgoing OpenID Connect requests** (discovery, keys, token exchange) go to addresses an administrator configures. Since 0.1.5 they refuse loopback, link-local and cloud-metadata targets after DNS resolution; private (RFC 1918) networks stay reachable on purpose, for identity providers on the local network. Treat provider configuration as privileged.
+- **Outgoing OpenID Connect requests** (discovery, keys, token exchange) go to addresses an administrator configures. Since 0.1.5 they refuse loopback, link-local and cloud-metadata targets after DNS resolution; private (RFC 1918) networks stay reachable on purpose, for identity providers on the local network. Treat provider configuration as privileged. In multi-tenant mode (0.2.0) targets a tenant administrator configures (SMTP, OIDC, audit forwarding, storage endpoints) are refused on private, loopback, link-local, CGNAT and metadata addresses as well, at save time and on every connection, unless the platform allows private targets for that tenant.
 - **Passkeys** are verified against a software authenticator and test vectors, not against every real device. Keep a recovery code.
 - **Unlock token in query strings**, for the browser reasons described above.
 
@@ -182,7 +184,7 @@ More background: the [threat model](https://github.com/mhenderik/sendora/blob/ma
 
 **Architecture**
 
-- Storage is the local filesystem plus SQLite, with **exactly one application process per data directory**. High availability, multiple replicas, shared-storage scaling and object storage are not supported.
+- The database is SQLite with **exactly one application process per data directory** (also in multi-tenant mode, where one process serves all tenants). High availability and multiple replicas are not supported. Share files can be kept in an object store since 0.2.0, but the volume is still needed for the database and temporary transfer data.
 - Uploads use Sendora's own resumable PATCH API, not the tus protocol. There is no persistent browser upload manager guaranteed to survive page reloads.
 
 **Accounts**
@@ -204,7 +206,9 @@ More background: the [threat model](https://github.com/mhenderik/sendora/blob/ma
 **Operations**
 
 - Someone who holds the database key and can write the database can rebuild a consistent audit chain; forward the audit log off the host to detect that. Whole-database rollback is not detected.
-- Database-only backups do not replace full storage backups. Importing a database restores the database only; share files must be copied separately.
+- Database-only backups do not replace full storage backups (with an object store, protect the bucket with versioning or soft delete).
+- Most offline `sendora-db` actions are not audited; `storage-migrate`, `tenant-import` and `platform-admin-reset` are.
+- Multi-tenant mode: quotas limit storage and users, not request rates; a busy tenant can slow others. The platform does not issue TLS certificates for custom domains. Importing a database restores the database only; share files must be copied separately.
 - There is no PWA and no stock-photo background integration.
 - Real SMTP delivery, OAuth provider configuration, browser behaviour, reverse-proxy settings and disaster recovery must be validated for each deployment. Automated tests do not establish production readiness.
 

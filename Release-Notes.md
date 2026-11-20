@@ -2,6 +2,32 @@
 
 What is new in each Sendora release, newest first. This page covers the main features; every change, including the technical details, is in the [full CHANGELOG on GitHub](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md). Before upgrading, read [[Upgrades and backups|Upgrades-and-Backups]].
 
+## 0.2.0 (in development)
+
+- **Object storage**: keep share files on an S3-compatible service (AWS S3, MinIO, Cloudflare R2, Wasabi, Backblaze B2), Azure Blob Storage or Google Cloud Storage instead of the local disk, with workload identity support. See [[Storage backends|Storage-Backends]].
+- **Encrypted before upload**: files are encrypted by Sendora before they leave the server; the provider only sees ciphertext under random names, never file names, link IDs or keys.
+- **File migration**: move existing files to the new backend from Admin → Storage or with `sendora-db storage-migrate`; every copy is verified before the original is removed, and earlier files stay readable meanwhile.
+- **Remote backup copies**: the daily encrypted database backups can also be copied to the bucket.
+- **Multi-tenancy (optional)**: one installation serves many organisations on their own subdomains or custom domains, each with its own encrypted database, keys, users, settings, branding and audit log. See [[Multi-tenant|Multi-Tenant]].
+- **Platform console**: manage organisations, quotas, custom domains and platform settings on `admin.<base domain>`, with a tamper-evident platform audit log. The console sees counts only, never tenant content.
+- **Bring your own storage**: each organisation sets up its own S3, Azure or GCS account, or uses storage the platform offers (a shared platform bucket or the local disk) with a per-organisation storage limit.
+- **Network protection for tenants**: servers an organisation's administrator configures (mail, sign-in providers, audit forwarding, storage) cannot point at the platform's internal network.
+- **Conversion wizard**: turn an existing installation into the first organisation of a multi-tenant platform from Admin → Multi-tenant, with *Restart now*; a failed conversion is rolled back automatically.
+- **Tenant import and moving hosts**: `sendora-db tenant-import` converts an installation offline, or copies it from another server into an existing platform (`-from`), verified and resumable.
+- **Platform administrator safeguards**: authenticator app required by default (switchable by the owner, audited) and an offline reset with `sendora-db platform-admin-reset`.
+- **One binary and live password feedback**: `sendora-db` is now part of the `sendora` program; every password field shows a live checklist of the password rules.
+
+**Also:** tidier form layout (fields aligned at the top, hints below), code-scanning fixes for file paths and outgoing mail, new Kubernetes example `deploy/kubernetes-multi-tenant.yaml` with wildcard TLS, and updated compliance documents.
+
+### Upgrade notes
+
+- **Nothing changes by default.** Without new settings an installation keeps storing files in the data directory and stays single-tenant; the database gets a few new columns and tables automatically.
+- New settings: `storage_backend` with `storage_s3_*`, `storage_azure_*`, `storage_gcs_*` and `backup_remote_enabled` (also as `SENDORA_*`), and the multi-tenant variables (`SENDORA_MULTI_TENANT`, `SENDORA_BASE_DOMAIN`, `SENDORA_PLATFORM_*`, `SENDORA_NEW_TENANT_STORAGE_OFFER`, `SENDORA_RESTART_MODE`, ...). See [[Configuration]].
+- `sendora-db` is now a link to `/sendora` in the image; commands and scripts keep working. When building from source, use `sendora db <command>` or create the link.
+- The image grows from 126 MB to 134 MB (about 41 MiB compressed) because of the storage libraries.
+- Files moved to an object store and a converted multi-tenant data directory cannot be used by 0.1.x: back up the volume and the key before switching.
+- The new admin pages and the platform console are in English and Dutch; German, French and Spanish show English for those texts.
+
 ## 0.1.5 (2026-11-18)
 
 - **Tamper-evident audit log**: always on and hash-chained, with a read-only auditor role, word search, CSV and JSON Lines export and offline verification (`sendora-db audit-verify`). Replaces the old 24-hour activity log. See [[Audit log|Audit-Log]].

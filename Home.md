@@ -4,7 +4,7 @@
 
 > Sendora is **vibe coded**: written with an AI coding assistant for a maintainer who is not a software developer, with automated tests and code reviews but **no independent security audit or penetration test**. Read [Security notes](Security-Notes) before exposing it to the internet.
 
-**What's new:** see the [Release notes](Release-Notes) for the main features of each version (latest: 0.1.5).
+**What's new:** see the [Release notes](Release-Notes) for the main features of each version (latest: 0.2.0).
 
 ## Install
 
@@ -26,6 +26,8 @@
 - [Sharing and transfers](Sharing-and-Transfers): shares, guest uploads, limits and integrity
 - [Email and notifications](Email-and-Notifications): SMTP, templates, mail languages
 - [Translations](Translations): interface and mail languages, ready-made files
+- [Storage backends](Storage-Backends): keep share files on S3, Azure Blob or Google Cloud Storage, encrypted before upload; migration and remote backups
+- [Multi-tenant](Multi-Tenant): many organisations in one installation, platform console, storage offers, conversion and tenant import
 - [Upgrades and backups](Upgrades-and-Backups) · [Encryption](Encryption) · [Security notes](Security-Notes) · [Troubleshooting](Troubleshooting) · [FAQ](FAQ) · [Screenshots](Screenshots)
 
 ## Develop
@@ -44,6 +46,8 @@ Start with [Development setup](Development-Setup) and [Architecture](Architectur
 - Local accounts with quotas, two-step verification (authenticator app, passkeys, security keys) and policies, password screening, maximum age and history, session overview, account disable
 - Sign-in with Microsoft Entra ID, OpenID Connect, Google and GitHub
 - Encrypted database (SQLCipher) and encrypted share files with an external key, verified backups
+- Share files on the local disk or in S3-compatible, Azure Blob or Google Cloud Storage, always encrypted before upload, with verified migration
+- Optional multi-tenancy: many organisations on their own (sub)domains with separate encrypted databases, a platform console and bring-your-own storage
 - Admin screens for users, settings, branding, themes, email templates, languages and security
 - Always-on, tamper-evident audit log with a read-only auditor role, export, off-host forwarding (stdout, syslog, webhook) and offline verification
 - Access review, personal data export and erasure, step-up re-authentication and an administrator IP allowlist

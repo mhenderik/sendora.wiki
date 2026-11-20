@@ -2,9 +2,10 @@ The complete reference for configuring Sendora: server environment variables, ev
 
 - [How configuration works](#how-configuration-works)
 - [Server environment variables](#server-environment-variables)
+- [Multi-tenant mode](#multi-tenant-mode) (0.2.0)
 - [Settings from the environment or a ConfigMap](#settings-from-the-environment-or-a-configmap)
 - [Settings reference](#settings-reference)
-  - [General](#general) · [Sharing](#sharing) · [Accounts and registration](#accounts-and-registration) · [Two-step verification](#two-step-verification) · [Security and address blocking](#security-and-address-blocking) · [Sessions and sign-in](#sessions-and-sign-in) · [Administrator protection](#administrator-protection) · [Mail (SMTP)](#smtp) · [Appearance](#appearance) · [Privacy and terms](#privacy-and-terms) · [Audit log](#audit-log) · [Backups and cleanup](#backups-and-cleanup) · [Legacy settings](#legacy-settings)
+  - [General](#general) · [Sharing](#sharing) · [Accounts and registration](#accounts-and-registration) · [Two-step verification](#two-step-verification) · [Security and address blocking](#security-and-address-blocking) · [Sessions and sign-in](#sessions-and-sign-in) · [Administrator protection](#administrator-protection) · [Mail (SMTP)](#smtp) · [Appearance](#appearance) · [Privacy and terms](#privacy-and-terms) · [Audit log](#audit-log) · [Backups and cleanup](#backups-and-cleanup) · [Object storage](#object-storage) (0.2.0) · [Legacy settings](#legacy-settings)
 - [Secrets from files (`_FILE`)](#secrets-from-files-_file)
 - [Login providers (`SENDORA_PROVIDER_<ID>_<FIELD>`)](#login-providers)
 - [Examples: Docker, Compose, Kubernetes](#examples)
@@ -17,7 +18,7 @@ Sendora has two kinds of configuration:
 | Kind | Where it lives | How to change it |
 |---|---|---|
 | **Server variables** (bind address, data directory, database key, public URL, proxies, recovery switches) | Process environment only | Change the environment and restart |
-| **Admin settings** (SMTP, registration, sharing limits, policies, appearance, …) | The encrypted SQLite database | **Admin → Settings** (and related admin screens), *or* a `SENDORA_<KEY>` variable, which then wins and makes the field read-only |
+| **Admin settings** (SMTP, registration, sharing limits, policies, appearance, object storage, …) | The encrypted SQLite database | **Admin → Settings** (and related admin screens), *or* a `SENDORA_<KEY>` variable, which then wins and makes the field read-only |
 
 Login providers can also be configured in either place (**Admin → Login providers** or `SENDORA_PROVIDER_<ID>_<FIELD>`). Email templates, logo, favicon, themes and uploaded backgrounds are only managed in the admin interface.
 
@@ -29,7 +30,7 @@ These are read once at startup. None of them is stored in the database.
 |---|---|---|
 | `HOST` | `127.0.0.1` (Docker image: `0.0.0.0`) | HTTP bind address. |
 | `PORT` | `8080` | HTTP port. |
-| `DATA_DIR` | `./data` (Docker image: `/data`) | Root for the database (`sendora.db`), stored files and `backups/`. Sendora restricts the directory to mode `0700`, so it must be owned by the process user (UID 10001 in the image). |
+| `DATA_DIR` | `./data` (Docker image: `/data`) | Root for the database (`sendora.db`), stored files (unless an [object store](#object-storage) is configured) and `backups/`; in [multi-tenant mode](#multi-tenant-mode) `platform.db` and `tenants/<id>/`. Sendora restricts the directory to mode `0700`, so it must be owned by the process user (UID 10001 in the image). |
 | `SENDORA_DB_KEY_FILE` | **required**, no default | Path to a regular file containing **exactly 32 raw bytes**, the database encryption key. See [Database key file](#database-key-file). Also used as the default `--key-file` of the `sendora-db` tool. |
 | `SENDORA_DB_INITIALIZE` | `false` | Only the exact value `true` allows creating a **new** encrypted database when none exists. Set it for the private first start only, then set it back to `false`. An existing plaintext database is never migrated automatically, and an existing, empty or unreadable database is never overwritten. |
 | `APP_URL` | unset | Canonical public origin, for example `https://files.example.com` (no path). Used for links in emails, OAuth/OIDC callbacks, origin checks and secure-cookie decisions. Takes precedence over the `application_url` admin setting. A trailing `/` is removed. When it is a loopback address, `localhost`, `127.0.0.1` and `[::1]` on the same port are accepted as the same origin. |
@@ -63,6 +64,35 @@ Never put the key value itself into an environment variable or command-line argu
 - **Empty** `SENDORA_TRUSTED_PROXIES`: the TCP peer is the client; forwarded headers are ignored.
 - **Configured**: the right-most `X-Forwarded-For` address that is not itself a trusted proxy is the client address used for rate limits, address blocking and download records, and `X-Forwarded-Proto: https` marks cookies `Secure` and enables HSTS.
 - **Set this whenever Sendora runs behind an ingress or reverse proxy.** Otherwise every visitor appears to come from the proxy and all share one rate-limit budget (and one address block).
+
+## Multi-tenant mode
+
+Optional (0.2.0): one process serves many tenants on `<slug>.<base domain>` and a platform console on `admin.<base domain>`. Without `SENDORA_MULTI_TENANT=true` (or a conversion from Admin → Multi-tenant) none of this applies. Design, console and operations: [Multi-tenant](Multi-Tenant).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SENDORA_MULTI_TENANT` | unset | `true` enables multi-tenant mode: `DATA_DIR` holds `platform.db` and `tenants/<id>/`, and `SENDORA_DB_KEY_FILE` is the master key from which every database key is derived. `false` forces single-tenant mode. When unset, the mode stored by a conversion (`DATA_DIR/sendora-mode.json`) applies. |
+| `SENDORA_BASE_DOMAIN` | required in multi-tenant mode (or stored by the conversion or the console) | Platform host name, optionally with `:port` used only in generated URLs (`sendora.example.com`, `localhost:9090`). URLs are `https` except for `localhost` base domains. Overrides a stored base domain. |
+| `SENDORA_PLATFORM_SETUP_CODE` | generated | Fixed one-time code for creating the first platform administrator (otherwise printed in the log). |
+| `SENDORA_TENANT_IDLE_MINUTES` | `15` | Close a tenant after this many minutes without requests (1–1440). |
+| `SENDORA_MAX_OPEN_TENANTS` | `50` | Maximum tenants open at once; the least recently used idle one is closed first (1–10000). |
+| `SENDORA_TENANT_MAINTENANCE_HOURS` | `6` | How often idle tenants are opened for their periodic jobs (1–168). |
+| `SENDORA_DEFAULT_MAX_USERS`, `SENDORA_DEFAULT_MAX_STORAGE_BYTES` | `0` | Quotas proposed for new tenants (0 = unlimited). |
+| `SENDORA_PLATFORM_AUDIT_RETENTION_DAYS` | `365` | Retention of the platform audit log (90–36500). `SENDORA_AUDIT_RETENTION_DAYS` keeps setting the tenants' own audit retention. |
+| `SENDORA_PLATFORM_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD` / `_PASSWORD_FILE`, `_FROM`, `_TLS` | unset, `587`, …, `starttls` | Default SMTP server for tenants without their own. |
+| `SENDORA_PLATFORM_STORAGE_BACKEND` and the other `SENDORA_PLATFORM_STORAGE_*` | `local` | The platform default storage (the platform bucket): the fields of [Object storage](#object-storage) with `PLATFORM_` in front, for example `SENDORA_PLATFORM_STORAGE_S3_BUCKET`, `SENDORA_PLATFORM_STORAGE_S3_SECRET_KEY_FILE`. Tenants on it store their files under `<prefix>tenants/<tenant id>/`. |
+| `SENDORA_NEW_TENANT_STORAGE_OFFER` | `none` | Storage provided to new tenants: `none` (they set up their own), `platform` (the platform bucket; needs a platform default backend) or `local` (the server's disk). Preselected in the create-tenant form. |
+| `SENDORA_PLATFORM_MFA_REQUIRED` | `true` | Platform administrators must use an authenticator app. `false` allows password-only sign-in to the console. Changing it in the console needs a fresh confirmation and is audited. |
+| `SENDORA_RESTART_MODE` | `exec` | How *Restart now* (Admin → Multi-tenant, platform console) restarts after an orderly stop: `exec` replaces the process with the same executable, arguments and environment; `exit` exits with code 75 for a supervisor (systemd, Docker restart policy, Kubernetes). |
+| `SENDORA_ALLOW_SELF_RESTART` | unset | `true` tells Sendora a supervisor restarts it after it exits (detected automatically as container PID 1 or in Kubernetes); only affects hints in the restart screens and a warning for `SENDORA_RESTART_MODE=exit`. |
+
+| Rule in multi-tenant mode | |
+|---|---|
+| Ignored variables | `APP_URL`, `JWT_SECRET` (each tenant's URL comes from its domain, each tenant has its own signing secret) and `SENDORA_STORAGE_*` (each tenant sets up its own storage). |
+| Other `SENDORA_<SETTING>` variables | Apply to **every** tenant and are read-only in each tenant's admin screen: use them for platform-wide policy. Leave per-tenant choices (SMTP, branding, providers) to the tenants. |
+| Recovery switches | `SENDORA_TRUSTED_PROXIES`, `SENDORA_FORCE_LOCAL_LOGIN`, `SENDORA_DISABLE_IP_BANS` and `SENDORA_DISABLE_ADMIN_IP_ALLOWLIST` apply to all tenants. |
+| Platform settings | Can also be changed in the console unless set by a variable; a changed base domain is stored in the data directory and applies after a restart. |
+| Network targets | SMTP servers, OIDC issuers, audit webhook and syslog targets and storage endpoints a tenant configures must not resolve to loopback, private, link-local, CGNAT or metadata addresses (checked when saved and on every connection). The console can allow private targets per tenant. |
 
 ## Settings from the environment or a ConfigMap
 
@@ -223,12 +253,43 @@ The audit log is always on (since 0.1.5). These settings are under **Admin → S
 | Key | Variable | Default | Allowed values | Meaning |
 |---|---|---|---|---|
 | `backups_enabled` | `SENDORA_BACKUPS_ENABLED` | `true` | Bool | Create an encrypted database backup in `DATA_DIR/backups` once every 24 hours (checked every 10 minutes; the first one about 10 minutes after start). |
-| `backup_keep` | `SENDORA_BACKUP_KEEP` | `7` | 1–365 | Number of automatic backups to keep; older ones are deleted. Pre-import backups and old plaintext backups are never pruned. |
+| `backup_keep` | `SENDORA_BACKUP_KEEP` | `7` | 1–365 | Number of automatic backups to keep; older ones are deleted (also the remote copies). Pre-import backups and old plaintext backups are never pruned. |
+| `backup_remote_enabled` | `SENDORA_BACKUP_REMOTE_ENABLED` | `false` | Bool; needs a non-local `storage_backend` | Also upload every automatic backup to `<prefix>backups/` of the object store (0.2.0). See [Storage backends](Storage-Backends#remote-backup-copies). |
 | `auto_clean_files` | `SENDORA_AUTO_CLEAN_FILES` | `true` | Bool | Delete the files of shares that are no longer active (expired or download limit reached). |
 | `clean_files_days` | `SENDORA_CLEAN_FILES_DAYS` | `7` | 0–3650 (days) | How long after the expiry date (or the creation date, for shares without expiry) files of inactive shares are deleted. Until then an owner can still reactivate the share. |
 | `expiry_warning_days` | `SENDORA_EXPIRY_WARNING_DAYS` | `2` | 0–365 (days); `0` = off | Email share owners this many days before a share expires (once per share; requires SMTP, an owner email address and a valid public URL). |
 
 Backups and restore: [Upgrades and Backups](Upgrades-and-Backups).
+
+### Object storage
+
+Since 0.2.0 share files can be stored in an object store instead of `DATA_DIR`. The settings are under **Admin → Storage**; only the settings of the selected backend are used. Changing them, testing a connection and migrating need a step-up and are audited. When a secret is stored, changing the endpoint, account or access key it belongs to requires entering the secret again. An incomplete configuration of the selected backend stops the server at start. Background, credentials, migration and bucket settings: [Storage backends](Storage-Backends).
+
+| Key | Variable | Default | Allowed values | Meaning |
+|---|---|---|---|---|
+| `storage_backend` | `SENDORA_STORAGE_BACKEND` | `local` | `local`, `s3`, `azure`, `gcs` | Where **new** files go; existing files stay where they are until migrated. |
+| `storage_s3_endpoint` | `SENDORA_STORAGE_S3_ENDPOINT` | empty (AWS S3) | `https://…`; `http://` only for loopback, private and internal hosts | Service URL of an S3-compatible service. |
+| `storage_s3_region` | `SENDORA_STORAGE_S3_REGION` | `us-east-1` | region name; `auto` for R2 | Signing region (required). |
+| `storage_s3_bucket` | `SENDORA_STORAGE_S3_BUCKET` | empty | S3 bucket naming rules | Bucket. |
+| `storage_s3_prefix` | `SENDORA_STORAGE_S3_PREFIX` | `sendora/` | letters, digits, `.`, `_`, `-`, `/` (normalized to end with `/`) | Folder inside the bucket. |
+| `storage_s3_path_style` | `SENDORA_STORAGE_S3_PATH_STYLE` | `false` | Bool | `true` for MinIO and most S3-compatible services. |
+| `storage_s3_auth` | `SENDORA_STORAGE_S3_AUTH` | `static` | `static`, `default` | Access key + secret key, or the AWS default chain (environment, IRSA/web identity, EKS Pod Identity, ECS, instance profile). |
+| `storage_s3_access_key` | `SENDORA_STORAGE_S3_ACCESS_KEY` | empty | | Access key ID. |
+| `storage_s3_secret_key` | `SENDORA_STORAGE_S3_SECRET_KEY` (use `_FILE`) | empty | | Secret key (write-only). |
+| `storage_azure_account` | `SENDORA_STORAGE_AZURE_ACCOUNT` | empty | 3–24 lowercase letters and digits | Storage account. |
+| `storage_azure_container` | `SENDORA_STORAGE_AZURE_CONTAINER` | empty | 3–63 lowercase letters, digits, single hyphens | Container. |
+| `storage_azure_endpoint` | `SENDORA_STORAGE_AZURE_ENDPOINT` | empty (`https://<account>.blob.core.windows.net/`) | URL | Sovereign clouds, private endpoints, Azurite. |
+| `storage_azure_prefix` | `SENDORA_STORAGE_AZURE_PREFIX` | `sendora/` | as for S3 | Folder inside the container. |
+| `storage_azure_auth` | `SENDORA_STORAGE_AZURE_AUTH` | `shared_key` | `shared_key`, `sas`, `identity` | `identity` = `DefaultAzureCredential` (workload or managed identity, environment, Azure CLI). |
+| `storage_azure_account_key` | `SENDORA_STORAGE_AZURE_ACCOUNT_KEY` (use `_FILE`) | empty | | Account key (write-only). |
+| `storage_azure_sas_token` | `SENDORA_STORAGE_AZURE_SAS_TOKEN` (use `_FILE`) | empty | | SAS token (write-only). |
+| `storage_gcs_bucket` | `SENDORA_STORAGE_GCS_BUCKET` | empty | | Bucket. |
+| `storage_gcs_endpoint` | `SENDORA_STORAGE_GCS_ENDPOINT` | empty (`https://storage.googleapis.com`) | URL | Emulators only. |
+| `storage_gcs_prefix` | `SENDORA_STORAGE_GCS_PREFIX` | `sendora/` | as for S3 | Folder inside the bucket. |
+| `storage_gcs_auth` | `SENDORA_STORAGE_GCS_AUTH` | `service_account` | `service_account`, `default`, `none` | JSON key, Application Default Credentials (GKE workload identity), or none (only with a custom endpoint). |
+| `storage_gcs_credentials_json` | `SENDORA_STORAGE_GCS_CREDENTIALS_JSON` (use `_FILE`) | empty | | Service-account key (write-only). |
+
+In multi-tenant mode `SENDORA_STORAGE_*` is ignored: each tenant sets up its own storage, and the platform default uses `SENDORA_PLATFORM_STORAGE_*` (see [Multi-tenant mode](#multi-tenant-mode)).
 
 ### Legacy settings
 
@@ -333,7 +394,7 @@ docker run -d --name sendora --restart unless-stopped -p 127.0.0.1:8080:8080 \
   -e SENDORA_SMTP_PASSWORD_FILE=/run/secrets/smtp-password \
   -e "SENDORA_SMTP_FROM=Sendora <sendora@example.com>" \
   -e SENDORA_IDLE_LOGOUT_MINUTES=30 \
-  ghcr.io/mhenderik/sendora:0.1.5
+  ghcr.io/mhenderik/sendora:0.2.0
 ```
 
 For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate the container without it. More in [Docker Deployment](Docker-Deployment).
@@ -345,7 +406,7 @@ For the very first start add `-e SENDORA_DB_INITIALIZE=true` once, then recreate
 ```yaml
 services:
   sendora:
-    image: ghcr.io/mhenderik/sendora:0.1.5
+    image: ghcr.io/mhenderik/sendora:0.2.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"

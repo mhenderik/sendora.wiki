@@ -81,6 +81,8 @@ Follow the [Kubernetes deployment](Kubernetes-Deployment). In short:
 7. Replace the ingress-controller namespace placeholder in the `sendora` NetworkPolicy (`kubernetes.io/metadata.name: ingress-controller-namespace`) with the namespace of your ingress controller or gateway; otherwise the default-deny policy blocks all traffic to Sendora. NetworkPolicies need a CNI that enforces them (Calico, Cilium, ...).
 8. Optionally use `/api/health/ready` as the readiness probe and pin the image by a verified digest ([Hardening guide](Hardening-Guide#44-verify-the-image-signature-provenance-and-sbom)).
 
+Object storage (0.2.0, optional): put `SENDORA_STORAGE_BACKEND` and the `SENDORA_STORAGE_S3_*`, `_AZURE_*` or `_GCS_*` settings in the ConfigMap and the secret key in the Secret (`_FILE`), and allow egress to the provider. See [Storage backends](Storage-Backends).
+
 Sign-in with Microsoft Entra ID from the ConfigMap:
 
 ```yaml
@@ -90,3 +92,17 @@ SENDORA_PROVIDER_ENTRA_CLIENT_ID: 00000000-0000-0000-0000-000000000000
 # secret: SENDORA_PROVIDER_ENTRA_CLIENT_SECRET_FILE from the Secret
 # redirect URI to register: https://<host>/api/auth/oidc/config-entra/callback
 ```
+
+## Multi-tenant (0.2.0)
+
+One pod can serve many organisations on `<slug>.<base domain>` with a platform console on `admin.<base domain>`. Start from [`deploy/kubernetes-multi-tenant.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-multi-tenant.yaml):
+
+| Step | Action |
+|---|---|
+| 1 | Point a wildcard DNS record `*.sendora.example.com` to the ingress controller and have cert-manager issue a wildcard certificate (DNS-01). |
+| 2 | Replace `sendora.example.com` in the manifest; set `SENDORA_TRUSTED_PROXIES` to the ingress controller's range. |
+| 3 | Create the `sendora-db-key` Secret (the master key) and, for the platform SMTP server, `sendora-platform-smtp`. |
+| 4 | Apply with `SENDORA_DB_INITIALIZE: "true"` for the first start only; read `platform console setup code` from the pod log. |
+| 5 | Open `https://admin.sendora.example.com`, create the first platform administrator and enrol an authenticator, then create tenants. |
+
+Details: [Kubernetes deployment](Kubernetes-Deployment#multi-tenant-deployment) and [Multi-tenant](Multi-Tenant).

@@ -10,6 +10,9 @@ Repository: https://github.com/mhenderik/sendora — module `github.com/mhenderi
 |---|---|
 | [`main.go`](https://github.com/mhenderik/sendora/blob/main/main.go) | Entry point: key file, store, `app.New`, jobs, HTTP server, graceful shutdown, import re-exec hand-off. Embeds `web/dist`. |
 | `healthcheck.go` | `sendora healthcheck` subcommand used by the container `HEALTHCHECK`. |
+| `main_multitenant.go` | `runMultiTenant` (0.2.0): opens `platform.db`, builds the `app.TenantHost` that routes by host to the tenant servers and the console, runs a scheduled conversion first (`app.ConvertPending`). Chosen by `app.ResolveMode` (`SENDORA_MULTI_TENANT` > `sendora-mode.json` > single-tenant). |
+| `restart.go` | `restartProcess` for *Restart now*: after the orderly stop, `exec` of the same executable, arguments and environment, or exit code 75 (`SENDORA_RESTART_MODE=exit`). |
+| `main.go` → `db` | `sendora db <command>` and a start as `sendora-db` (argv[0]) hand over to `internal/dbcli`. |
 | `main_test.go` | Tests for the entry point. |
 | `web/` | Vue 3 + Vite frontend; `web/dist` is embedded. Translation files in `web/src/i18n/`. |
 | `docs/` | Short quick starts, the settings table, `THREAT-MODEL.md`, `FILE-FORMAT.md` (with `docs/tools/verify_vectors.py`) and `docs/compliance/`. |
@@ -82,6 +85,11 @@ Package `app`: one `Server` type (`server.go`) with handler methods spread over 
 | `ops.go` | `GET /api/health/ready` and Prometheus metrics (`GET /api/metrics`). |
 | `db_import.go` | Database import (prepare, apply, maintenance mode, swap and re-exec). |
 | `jobs.go` | `RunJobs`, `maintain`, `pruneBackups`. |
+| `storage.go` | Object storage (0.2.0): where new share files go, upload to the backend after encryption, Admin → Storage API (settings, *Test connection*, locations, pending deletions), the migration job, the deletion queue worker, remote backup copies. |
+| `mt_host.go` | `TenantHost`: routing by host (`X-Forwarded-Host` only from trusted proxies), lazy open and idle close of tenant servers (LRU), primary-domain redirects, maintenance of idle tenants, tenant creation, suspension and deletion. |
+| `mt_tenant.go` | A tenant's `Server`: `NewTenantServer`, storage readiness (`StorageReady`, `StorageKind`), quotas and the `tenant_user_limit` trigger, counts for the console, `RunTenantMaintenance`. |
+| `mt_console.go` | The platform console API on `admin.<base domain>`: setup code, sign-in with TOTP, sessions, step-up, tenants, domains, storage decisions and limits, network targets, platform settings, administrators, platform audit log, restart. |
+| `mt_convert.go` | Admin → Multi-tenant (conversion wizard): validation, `multitenant-pending.json`, `ConvertPending` at start-up with backup and rollback, `ResolveMode`, base domain host/port helpers, `RestartMode`. |
 | `*_test.go` | Tests; many are named after the hardening round that added them (`review2_test.go`, `bugfix_test.go`). |
 
 ## `internal/store` — database
@@ -104,6 +112,8 @@ Package `app`: one `Server` type (`server.go`) with handler methods spread over 
 | `password_policy.go` | `users.password_changed_at`, `password_rotation_exempt`, `password_expiry_warned_at`, table `password_history`; max age 0 on upgraded installations. |
 | `download_ip.go` | `BlankDownloadIPs`: `downloads.ip` only while `audit_log_ip` is on. |
 | `filekey.go` | `FileKey`, `KeyFingerprint`, `CipherVersion`, `EncryptionStatus`. |
+| `storage.go` | `migrateStorage` (`files.storage_id`, `files.object_key`, `storage_locations`, `storage_pending_deletes`, `storage_migrations`, trigger `files_remote_deleted`), `EnsureLocation`, `Backends` (opened backend per location). |
+| `tenant.go` | Multi-tenant key hierarchy: `DeriveKey`, `PlatformDBKey`, `TenantDBKey` (HKDF-SHA256 labels `sendora/v1/platform-db` and `sendora/v1/tenant-db/<id>`), `OpenTenant`, `RekeyDatabaseFile` (for `tenant-import`), `TenantStorageUsage`. |
 | `verify_files.go` | `VerifyFiles` / `VerifyFilesStream` for `sendora-db verify-files`. |
 | `reverse_open.go`, `share_append.go` | Columns for open invitation links and append uploads. |
 | `username_case.go` | Case-insensitive unique index on usernames. |
@@ -130,9 +140,34 @@ Dependency-free relying-party verifier (standard library only), used as a second
 | `cbor.go`, `cose.go` | Minimal CBOR decoder; COSE keys ES256, EdDSA, RS256. |
 | `virtual/` | Software authenticator **for tests only**, with its own CBOR encoder. |
 
-## `cmd/sendora-db` — offline tool
+## `internal/storage` — object storage backends (0.2.0)
 
-[`cmd/sendora-db/main.go`](https://github.com/mhenderik/sendora/blob/main/cmd/sendora-db/main.go): `keygen`, `migrate`, `backup`, `snapshot-plaintext`, `verify`, `verify-files`, `audit-verify`, `mfa-reset`. Run with the application stopped. Details in [Data model and migrations](Data-Model-and-Migrations#the-offline-tool-sendora-db).
+| File | What |
+|---|---|
+| `storage.go` | Package doc, the `Backend` interface (`Put`, `Open` with `ReadAt` for ranges, `Stat`, `Delete`, `List`), `NewFileKey` (`files/<32 hex>`), `Probe` (connection test), `DeletePrefix`. |
+| `config.go` | `Config` per backend, validation (names, regions, prefixes, `http://` only for private hosts), `ValidateTenantManaged` (explicit credentials only), `WithPrefix` (tenant prefix on the platform bucket), `Identity`, `Describe`, `Public` (no secrets). |
+| `settings.go` | The `storage_*` settings of Admin → Storage, secrets, `SecretRetypeNeeded` (endpoint/account/access-key change needs the secret again), `FromSettings`. |
+| `local.go`, `s3.go`, `azure.go`, `gcs.go` | The backends: local directory; AWS SDK v2 (multipart, aborted on failure); `azblob` block blobs; GCS JSON API with `golang.org/x/oauth2/google`. |
+| `create.go` | `CreateBucket` (tests and emulators). |
+| `storagetest/` | Conformance suite and in-memory backend for tests. |
+
+## `internal/platform` — multi-tenant platform data (0.2.0)
+
+| File | What |
+|---|---|
+| `platform.go` | `platform.db` schema (tenants, domains, tenant storage, administrators, sessions), `Open`, tenants and routing cache, `NewTenantID`, `ValidSlug`, `NormalizeDomain`. |
+| `admins.go` | Platform administrators: create, first administrator, passwords, TOTP, lockout, sessions. |
+| `settings.go` | Platform settings with `SENDORA_*` overrides, `MFARequired`, ranges. |
+| `storage.go` | Storage offers (`none`, `platform`, `local`), own storage allowed, `TenantPrefix`, `Resolve` (which backend a tenant uses), `NewTenantOffer`, `CheckOffer`. |
+| `import.go` | `ImportSingleTenant`: the offline conversion and the `-from` copy, journal, verification, abort. |
+
+## `internal/netguard` — SSRF guard (0.2.0)
+
+`netguard.go`: `Blocked` (loopback, private, link-local, CGNAT, metadata, multicast and other special ranges, also inside IPv4-mapped, NAT64 and 6to4 addresses), `CheckHost` (internal names such as `localhost`, `.local`, `.internal`, `.svc`), and `Dialer`/`Control`, which check the resolved address at connect time. Used for targets a tenant administrator configures (SMTP, OIDC, audit forwarding, storage endpoints).
+
+## `internal/dbcli` — offline tool
+
+[`internal/dbcli/main.go`](https://github.com/mhenderik/sendora/blob/main/internal/dbcli/main.go) (moved from `cmd/sendora-db` in 0.2.0; part of the `sendora` binary as `sendora db`, and `sendora-db` through a link): `keygen`, `migrate`, `backup`, `snapshot-plaintext`, `verify`, `verify-files`, `audit-verify`, `mfa-reset`, `storage-migrate` (`storage.go`), `tenant-import` (`tenant.go`), `platform-admin-reset` (`platform_admin.go`). Run with the application stopped. Details in [Data model and migrations](Data-Model-and-Migrations#the-offline-tool-sendora-db).
 
 ## `third_party/go-sqlite3` — SQLCipher driver fork
 

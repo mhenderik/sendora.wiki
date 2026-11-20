@@ -29,7 +29,7 @@ Base tables are in the `schema` constant of [`internal/store/store.go`](https://
 | `email_verifications` | One 8-digit code per user (6 digits before 0.1.5). | |
 | `verification_attempts` | Attempt counter per user for verification codes. | **Created in `internal/app/server.go` → `New`**, not in the store; listed in `externalTables` in `import.go`. |
 | `shares` | Share metadata: `long_id` (public ID and folder name), password hash, status (`active`/`expired`), limits, expiry, `user_id` (owner), `invite_id`. | |
-| `files` | Files of a share: `name`, `full_path` (path inside the share/ZIP), `size`, `type`, `disk_path`. | `sha256`, `integrity`, `enc`, `enc_id` (`migrateIntegrity`; `enc=1` means the stored file is encrypted; `enc_id` is the hex of the 16-byte file ID of format v2, empty for v1 and plain files; see [Encryption](Encryption) and [`docs/FILE-FORMAT.md`](https://github.com/mhenderik/sendora/blob/main/docs/FILE-FORMAT.md)). |
+| `files` | Files of a share: `name`, `full_path` (path inside the share/ZIP), `size`, `type`, `disk_path`. | `storage_id` (0 = local data directory, otherwise a `storage_locations` row) and `object_key` (`files/<32 hex>` in that location) (`migrateStorage`, 0.2.0; trigger `files_remote_deleted` queues the object in `storage_pending_deletes` when the row is deleted); `sha256`, `integrity`, `enc`, `enc_id` (`migrateIntegrity`; `enc=1` means the stored file is encrypted; `enc_id` is the hex of the 16-byte file ID of format v2, empty for v1 and plain files; see [Encryption](Encryption) and [`docs/FILE-FORMAT.md`](https://github.com/mhenderik/sendora/blob/main/docs/FILE-FORMAT.md)). |
 | `downloads` | Download start records (`ip`, `file_id`, `created_at`); kept 90 days. `ip` stays empty unless `audit_log_ip` is on (`BlankDownloadIPs`, `migrateDownloadIP`). | index `downloads_share_history` (`migrateMailLocalization`). |
 | `upload_sessions` | Resumable uploads in progress; quota reservation. | `quota_owner_id` + triggers "required" and "immutable" (`MigratePolicy`); `share_id` for append uploads (`migrateShareAppend`). |
 | `upload_files` | Declared files of a session: `idx`, `size`, `received`. | `sha256` (`migrateIntegrity`). |
@@ -48,6 +48,22 @@ Base tables are in the `schema` constant of [`internal/store/store.go`](https://
 | `ui_translations` | Imported UI dictionaries. | `migrateUITranslations`. |
 | `mail_languages` | Email languages (5 built-in + custom, max 32). | `migrateMailLanguages`. |
 | `download_mail_outbox` | Persistent download-notification queue. | `migrateMailLocalization`. |
+| `storage_locations` | One row per distinct storage place (backend, endpoint, region, bucket or container, prefix; `identity` is unique) with the configuration and credentials it was last used with (JSON, in the encrypted database), so earlier files stay readable after a switch. | `migrateStorage` (0.2.0), [`internal/store/storage.go`](https://github.com/mhenderik/sendora/blob/main/internal/store/storage.go). See [Storage backends](Storage-Backends). |
+| `storage_pending_deletes` | Remote objects to delete (`location_id`, `object_key`, `not_before`, `attempts`), filled by the trigger `files_remote_deleted` in the same transaction; retried with backoff. | `migrateStorage` (0.2.0). |
+| `storage_migrations` | History of file migrations: status, target location, total, done, failed, bytes, started by, times, error. | `migrateStorage` (0.2.0). |
+
+### Multi-tenant mode (0.2.0)
+
+Each tenant's `tenants/<id>/sendora.db` has exactly the tables above (plus the trigger `tenant_user_limit` on `users`, created by `internal/app/mt_tenant.go`, which enforces the tenant's maximum number of users). The platform has its own SQLCipher database `DATA_DIR/platform.db` (schema in [`internal/platform/platform.go`](https://github.com/mhenderik/sendora/blob/main/internal/platform/platform.go)), opened with `HKDF-SHA256(master, "sendora/v1/platform-db")` (`internal/store/tenant.go`):
+
+| Table | Holds |
+|---|---|
+| `tenants` | Random ID (26 base32 characters), `slug`, `name`, `status` (`active`, `suspended`, `importing`), quotas `max_users` and `max_storage_bytes`, `key_mode` (`derived` or `legacy`) and `legacy_root` (an imported tenant's old key when it differs from the master key), `primary_domain`, cached counts (`stat_users`, `stat_storage_bytes`, `stat_updated_at`), `allow_private_targets` (SSRF guard exception). |
+| `tenant_domains` | Custom domains: `domain`, `tenant_id`, `verified`, `verify_token` (DNS TXT challenge). |
+| `tenant_storage` | The platform's storage decision per tenant: `offer` (`none`, `platform`, `local`), `tenant_managed` (own storage allowed), `mode`, `prefix`, `config`. |
+| `platform_admins` | Platform administrators: username, email, bcrypt hash, TOTP secret and last counter (replay protection), failures and lock, `must_change_password` (after `platform-admin-reset -password`). |
+| `platform_sessions` | Console sessions (hash, stage `mfa`/`enroll`/`full`, times). |
+| `settings`, `audit_log`, `audit_checkpoint`, `audit_guard` | Platform settings (`platform_schema_version`, base domain, MFA requirement, storage offer, platform storage and SMTP) and the platform audit log, with the same chain as a tenant's. |
 
 Time columns: values written by Go are bound by the driver as text in `SQLiteTimestampFormats[0]` (local time with offset); `DEFAULT CURRENT_TIMESTAMP` columns hold UTC without offset. Some cleanup queries compare the two kinds (see [Mail and background jobs](Mail-and-Background-Jobs#the-maintenance-job)).
 
@@ -152,7 +168,7 @@ Backups use the live key: keep the key file to restore them. Automatic pruning (
 
 ## The offline tool: `sendora-db`
 
-[`cmd/sendora-db/main.go`](https://github.com/mhenderik/sendora/blob/main/cmd/sendora-db/main.go). Stop the application first; outputs must not exist yet.
+[`internal/dbcli/main.go`](https://github.com/mhenderik/sendora/blob/main/internal/dbcli/main.go), part of the `sendora` binary since 0.2.0 (`sendora db <command>`, or `sendora-db <command>` through a link). Stop the application first; outputs must not exist yet.
 
 | Command | Flags | Calls | Effect |
 |---|---|---|---|
@@ -164,5 +180,10 @@ Backups use the live key: keep the key file to restore them. Automatic pruning (
 | `verify-files` | `-source -key-file [-data-dir] [-json] [-names] [-all]` | `VerifyFilesStream` | Checks every stored share file (header, size, file ID, every chunk tag, SHA-256) and lists orphan files. Only problems are printed unless `-all`; `-json` writes JSON Lines (one object per row, then a summary). No keys, plaintext or names unless `-names`. Non-zero exit on any problem. `-data-dir` defaults to the directory of `-source`. |
 | `audit-verify` | `-source -key-file [-json]` | `VerifyAuditDatabase` | Verifies the whole audit chain offline; prints the record count and last seq, or the first broken seq and reason. Non-zero exit on a break. |
 | `mfa-reset` | `-source -key-file -user` | `ResetUserMFA` | Removes a user's factors and sessions, bumps `mfa_epoch`, clears lockout. |
+| `storage-migrate` | `-source -key-file [-data-dir] [-dry-run] [-tenant]` | `internal/dbcli/storage.go` | Moves files to the configured storage location (copy, verify, switch, delete the source); records a `storage_migrations` row and audit records (actor `sendora-db`). |
+| `tenant-import` | `-data-dir -key-file -slug [-name] [-source-key-file] [-from] [-custom-domain] [-abort]` | `platform.ImportSingleTenant` | Converts (or with `-from` copies) a single-tenant installation into a tenant; journal `DATA_DIR/tenant-import.json`, resumable. |
+| `platform-admin-reset` | `-data-dir -key-file -user [-mfa] [-password]` | `internal/dbcli/platform_admin.go` | Removes a platform administrator's TOTP and/or sets a temporary password; ends sessions; audited. |
+
+With `-tenant <id>` the database key is derived from `-key-file` (the master key); `-legacy-root` (with `-source-key-file` for a tenant copied with `-from`) selects the old key as the root of the file and audit keys.
 
 `-key-file` defaults to `SENDORA_DB_KEY_FILE`.

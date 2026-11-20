@@ -27,8 +27,12 @@ There is no `npm test` script; Node's built-in runner is used directly.
 | `internal/store` | schema, migrations, SQLCipher open/verify, import sanitising, mail defaults, UI languages, audit chain and purge, password policy migration, `verify_files` |
 | `internal/filecrypt` | file format v1/v2, test vectors (`testdata/vectors.json`, also checked by `docs/tools/verify_vectors.py`), fuzz and property tests of the reader |
 | `internal/webauthnlite` | CBOR/COSE parsing, WebAuthn verification |
-| `cmd/sendora-db` | offline tool commands |
-| root (`main_test.go`) | `env()` defaults, e.g. the safe default bind host `127.0.0.1` |
+| `internal/storage` | storage backends against a shared conformance suite (`storagetest`, in-memory backend), configuration validation, per-tenant prefixes; `emulator_test.go` runs the S3, Azure and GCS backends against MinIO, Azurite and fake-gcs-server when `SENDORA_TEST_S3_*`, `SENDORA_TEST_AZURE_*` or `SENDORA_TEST_GCS_*` are set (skipped otherwise) |
+| `internal/platform` | platform database, tenants, administrators, settings, platform storage, `tenant-import` (move and `-from` copy, resume, abort) |
+| `internal/netguard` | SSRF guard: refused address ranges (also IPv4-mapped, NAT64, 6to4), internal names, the dialer check after DNS resolution |
+| `internal/app` multi-tenant tests (`mt_test.go`, `mt_storage_test.go`, `mt_convert_test.go`, `mt_basedomain_test.go`, `storage_e2e_test.go`) | tenant isolation (tokens, cookies, links and files of one tenant are refused in another), routing, console privacy (`TestMTNewTenantWithoutStorageAndConsolePrivacy`), storage offers and limits, the conversion wizard with rollback, base domain and port, uploads and downloads through a remote backend |
+| `internal/dbcli` | offline tool commands (`sendora db`), including `storage-migrate` and `platform-admin-reset` |
+| root (`main_test.go`, `restart_test.go`, `healthcheck_test.go`) | `env()` defaults, e.g. the safe default bind host `127.0.0.1`; the self-restart; `sendora healthcheck` |
 
 ## The API test harness (`internal/app/app_test.go`)
 

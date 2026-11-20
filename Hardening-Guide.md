@@ -35,6 +35,8 @@ Work through this list before you open DNS, the firewall or the Ingress to the i
 | 10 | SMTP and login providers have been tested with real accounts, including a failure case (wrong password, disabled user). | Automated tests do not prove that your mail server or identity provider is configured correctly. |
 | 11 | The [audit log](Audit-Log) is forwarded off the host (standard output to your log collector, syslog or a webhook), and you have checked the chain once with `sendora-db audit-verify`. | A copy outside the server survives an attacker who controls it. See [6.9](#69-audit-log). |
 | 12 | The image you run is verified (cosign signature, provenance) and pinned by digest. | Proves it was built by the project's release workflow. See [4.4](#44-verify-the-image-signature-provenance-and-sbom). |
+| 13 | With an object store (0.2.0): the bucket is private, TLS-only, versioned or soft-deleted, and Sendora's credentials are limited to its bucket or prefix (or a workload identity is used). | The provider holds every share file (encrypted). See [6.13](#613-object-storage). |
+| 14 | In multi-tenant mode (0.2.0): the console requires an authenticator (`platform_mfa_required=true`), wildcard TLS is in place, and the master key has an off-site copy. | A console password controls every tenant; the master key protects every tenant. See [6.14](#614-multi-tenant-platforms). |
 
 ---
 
@@ -640,6 +642,8 @@ Notes:
 - Sendora contacts the identity provider from the server (discovery, token exchange, signing keys) for OIDC, Entra, Google and GitHub logins. Large providers such as Microsoft Entra ID use many, changing IP ranges, which plain NetworkPolicy (IP-based) handles poorly. Options: a CNI with **FQDN policies** (Cilium `toFQDNs`, Calico DNS policies) allowing for example `login.microsoftonline.com`, or an **egress HTTP proxy**. Since 0.1.5 provider requests **no longer use `HTTP_PROXY`/`HTTPS_PROXY`**, so an egress proxy must be transparent; SMTP does not use a proxy either.
 - Since 0.1.5 outgoing OpenID Connect requests time out after 5 seconds, follow at most 3 redirects and refuse loopback, link-local and cloud-metadata addresses after DNS resolution. Private (RFC 1918) networks stay reachable on purpose, so an egress policy is still your defence if an administrator account is misused to point a provider at an internal address.
 - Without login providers and SMTP, egress can be DNS only (or nothing at all).
+- With an object store (0.2.0) allow egress to the provider's endpoints (TCP 443; a MinIO on port 9000 needs its own rule). GKE workload identity also needs `169.254.169.254/32` port 80, which the example policy blocks. See [Storage backends](Storage-Backends#kubernetes-and-network).
+- In multi-tenant mode the SSRF guard refuses private targets for tenant-configured servers in the application itself; keep the egress policy anyway as the second layer.
 
 ### 5.4 Resources, replicas and disruptions
 
@@ -884,6 +888,36 @@ Before you switch:
 
 `privacy_url` and `terms_url` (https) add links to the footer, the sign-in page and public share pages. With `terms_acceptance_required=true` and a `terms_version`, every signed-in account accepts the current version once (`terms_accepted` in the audit log); changing the version asks everyone again. Users can download their data and delete their own account; administrators can erase an account under Users. See [Compliance and privacy](Compliance-and-Privacy).
 
+### 6.13 Object storage
+
+Since 0.2.0 share files can live in an S3-compatible service, Azure Blob Storage or Google Cloud Storage ([Storage backends](Storage-Backends)). Sendora encrypts every file before upload, so the provider never sees contents, names or keys; it does see sizes and access times.
+
+| Measure | Why |
+|---|---|
+| Private bucket, block public access, TLS-only policy | Ciphertext only, but no reason to expose it |
+| Least-privilege credentials for one bucket or prefix, or workload identity (IRSA, Azure workload identity, GKE) | A leaked key then reaches only Sendora's objects |
+| Secrets from `_FILE` (`SENDORA_STORAGE_S3_SECRET_KEY_FILE`, ...) | Keeps them out of the environment and the ConfigMap |
+| Versioning or soft delete with a retention that matches your erasure statements | Protects against deletion by the provider or an attacker; state the retention in your privacy notice |
+| Lifecycle rule to abort incomplete multipart uploads after 1 day | Housekeeping |
+| `sendora-db verify-files` periodically | Detects missing, changed or orphan objects |
+| Keep the database key out of the bucket | A remote backup copy plus the key would decrypt everything |
+
+Changing storage settings, testing and migrating require a step-up and are audited; a stored secret cannot be redirected to another endpoint without re-entering it.
+
+### 6.14 Multi-tenant platforms
+
+| Measure | Why |
+|---|---|
+| Keep `platform_mfa_required=true` (default) | Without a second factor a stolen console password controls every tenant |
+| Limit platform administrators; review the platform audit log | Every console action is recorded there (and tenant-affecting ones in the tenant's log) |
+| Reach the console only from trusted networks if possible (`admin.<base domain>` at the proxy) | The console is the most powerful interface |
+| Protect the master key like the database key, with an off-site copy | It derives every tenant's database key |
+| Leave *Allow private network targets* off unless a tenant needs it | The SSRF guard keeps tenants away from the platform's network |
+| Set storage limits for platform-provided storage and user quotas | Prevents one tenant from filling the platform's disk or bucket |
+| Use `SENDORA_<SETTING>` variables for platform-wide policy (for example `SENDORA_MFA_POLICY=required`) | They apply to every tenant and are read-only there |
+
+See [Multi-tenant](Multi-Tenant#security-and-isolation).
+
 ---
 
 ## 7. Operations
@@ -898,6 +932,8 @@ Only the latest release receives security fixes. For each update:
 4. Watch the log. Migrations run at start and only add tables and columns; going back means restoring the backup.
 
 **Upgrading to 0.1.5** signs everyone out once (tokens are now signed with derived keys), and its new defaults (`mfa_policy` `optional`, password maximum age 365 days) apply only to new installations; an upgraded installation keeps its stored values and starts with password maximum age 0. The old `logging_enabled` / `log_retention_hours` settings and their variables are ignored and the old 24-hour event log is dropped: remove them from your ConfigMap or `sendora.env`.
+
+**Upgrading to 0.2.0** changes nothing by default (local storage, single-tenant); `sendora-db` becomes a link to the main binary in the image. See [Upgrades and Backups](Upgrades-and-Backups#upgrading-to-020).
 
 Subscribe to the repository's releases and security advisories on GitHub. Keep the host, container runtime, proxy and Kubernetes up to date as well. Details: [Upgrades and Backups](Upgrades-and-Backups).
 
@@ -950,6 +986,9 @@ It **never** records passwords, codes, tokens, secret setting values, share name
 | Share link leaked | Delete the share or change its password. Expiry and deletion cannot recall copies already downloaded. |
 | Database key leaked | The key cannot be changed in place. Assume the database, its backups and the encrypted share files are readable by whoever has the key **and** the files. Once share files were uploaded with 0.1.2 or later the key cannot be rotated: a database import into a new instance with a new key ([2.1](#21-the-database-key)) would leave those files unreadable. Restrict access to the data and its backups, rotate all other secrets, let shares expire or remove them, and consider a new instance with a new key where users upload their files again. |
 | External provider down, local login disabled | Start with `SENDORA_FORCE_LOCAL_LOGIN=true`, remove it afterwards. |
+| Object storage credentials leaked | Rotate them at the provider, enter the new secret in Admin → Storage (or update the Secret and restart). Changing only the credentials of the same bucket updates the stored location. Files stay encrypted. |
+| Platform administrator locked out (multi-tenant) | Another administrator resets the authenticator in the console; otherwise stop the server and run `sendora-db platform-admin-reset -data-dir /data -key-file <master key> -user <name> -mfa` (and/or `-password`). |
+| Tenant misbehaving (multi-tenant) | Suspend it in the console (answers 503 at once); check the platform audit log. |
 
 Report vulnerabilities in Sendora itself privately through GitHub's **Security → Report a vulnerability** on the repository, not in a public issue. See [SECURITY.md](https://github.com/mhenderik/sendora/blob/main/SECURITY.md).
 
@@ -960,7 +999,8 @@ Report vulnerabilities in Sendora itself privately through GitHub's **Security �
 Plan your deployment around these; they are documented trade-offs, not hidden bugs.
 
 - **No independent review.** Sendora has not been audited or penetration tested.
-- **Single instance.** SQLite plus local files, exactly one process per data directory. No high availability, multiple replicas or object storage.
+- **Single instance.** SQLite, exactly one process per data directory (also in multi-tenant mode). No high availability or multiple replicas. Share files can be in an object store since 0.2.0; the database stays on the volume.
+- **Multi-tenant isolation** is between tenants and from the console, not from the host operator, who holds the master key.
 - **Share files are encrypted at rest** (since 0.1.2, new uploads only; see [Encryption](Encryption)). Not covered: files uploaded before 0.1.2, upload staging (`.part` files until an upload is completed), temporary download snapshots, branding images, old plaintext backups and some volume metadata. Keep using volume and backup encryption. Sendora is not zero-knowledge: the running server holds the key and sees the plaintext.
 - **Key loss is final**, and there is no in-place key rotation.
 - **Account lockout can be triggered by anyone** who knows a username (15 minutes, password sign-in only).

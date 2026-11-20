@@ -44,7 +44,7 @@ The image is built by the multi-stage [`Dockerfile`](https://github.com/mhenderi
 |---|---|---|
 | `web` | `node:22-alpine` (pinned by digest, always built on the build platform) | `npm ci` and `npm run build` of the Vue frontend (`web/dist`) |
 | `sqlcipher` | `golang:1.26-trixie` (pinned by digest) | Downloads **official SQLCipher 4.20.0 source** from `https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v4.20.0.tar.gz`, checks SHA-256 `38705f51b61ac0636a5fd064f9a77fafabc7227b2aa2513f1b14c8bb1102affc`, builds it with OpenSSL as `libsqlcipher.so.0` with its own header directory and `sqlcipher.pc`, builds the `sqlcipher` command-line shell (used only during the build), and checks `PRAGMA cipher_version` is `4.20.0` |
-| `build` | the `sqlcipher` stage | Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.1.5`) and `/sendora-db`, then checks with `ldd` that both link `libsqlcipher.so.0` and no system `libsqlite3` |
+| `build` | the `sqlcipher` stage | Compiles Go 1.26 with CGO: `/sendora` (with `-X main.version=${VERSION}`, build argument `VERSION`, default `0.2.0`), then checks with `ldd` that it links `libsqlcipher.so.0` and no system `libsqlite3`. Since 0.2.0 there is one binary: the runtime image installs `/usr/local/bin/sendora-db` and `/sendora-db` as links to `/sendora`, so `sendora-db <command>` keeps working |
 | runtime | `debian:trixie-slim` (pinned by digest) | The final image, below |
 
 Base images are pinned by digest (the tag stays for readability); Dependabot proposes updates. Since 0.1.5 the build and the runtime use Debian 13 "trixie": Debian 12 "bookworm" left regular security support in July 2026.
@@ -60,7 +60,7 @@ The SQLCipher library gets its own names (library, header directory, pkg-config 
 | Privileges | No setuid or setgid programs (removed and checked at build time) |
 | SQLCipher | `/usr/local/lib/libsqlcipher.so*` only; since 0.1.5 the `sqlcipher` shell is no longer in the runtime image. Sendora checks the engine version at every start and logs it |
 | Sendora | `/sendora` (entry point). The Go executable is dynamically linked, **not static**. |
-| Offline tool | `/usr/local/bin/sendora-db` (see [Installation from Source](Installation-From-Source#the-offline-tool-sendora-db)) |
+| Offline tool | `/usr/local/bin/sendora-db`, a link to `/sendora` since 0.2.0 (see [Installation from Source](Installation-From-Source#the-offline-tool-sendora-db)) |
 | User | `app`, **UID/GID 10001**; the container runs as `10001:10001` |
 | Data | `/data`, owned by `app`, declared as a `VOLUME` |
 | Licences | `/usr/share/licenses/sendora/LICENSE`, `/usr/share/licenses/sqlcipher/LICENSE.md` |
@@ -91,7 +91,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["/se
 ### Building the image yourself
 
 ```sh
-docker build --build-arg VERSION=0.1.5 --build-arg REVISION=$(git rev-parse HEAD) -t registry.example.com/sendora:0.1.5 .
+docker build --build-arg VERSION=0.2.0 --build-arg REVISION=$(git rev-parse HEAD) -t registry.example.com/sendora:0.2.0 .
 ```
 
 Building needs network access for the base images, npm packages, Go modules and the SQLCipher source.
@@ -166,7 +166,7 @@ The folder [`deploy/compose/`](https://github.com/mhenderik/sendora/tree/main/de
 
 | Variable | Default in `.env.example` | Meaning |
 |---|---|---|
-| `SENDORA_VERSION` | `0.1.5` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
+| `SENDORA_VERSION` | `0.2.0` | Image tag, a release without the `v`. **Required**; pin it, do not use `latest`. |
 | `SENDORA_BIND` | `127.0.0.1` | Host address the port is published on |
 | `SENDORA_PORT` | `8080` | Host port |
 | `APP_URL` | `http://localhost:8080` | Public address (links, callbacks, origin checks, secure cookies) |
@@ -494,7 +494,7 @@ docker run -d --name sendora -p 127.0.0.1:8080:8080 \
   -e SENDORA_DB_KEY_FILE=/run/secrets/database.key \
   -e SENDORA_DB_INITIALIZE=true \
   -e APP_URL=http://localhost:8080 \
-  ghcr.io/mhenderik/sendora:0.1.5
+  ghcr.io/mhenderik/sendora:0.2.0
 docker logs sendora | grep "setup code"
 ```
 

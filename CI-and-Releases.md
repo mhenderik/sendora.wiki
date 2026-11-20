@@ -72,7 +72,7 @@ on:
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
-      version: { description: "Version to build (without v), e.g. 0.1.5", required: true }
+      version: { description: "Version to build (without v), e.g. 0.2.0", required: true }
 ```
 
 Jobs:
@@ -86,10 +86,10 @@ prepare ──► ci (calls ci.yml for the tag) ──► build (amd64, arm64 na
 3. **build**: one job per platform on a native runner (`ubuntu-24.04` and `ubuntu-24.04-arm`, no QEMU emulation), `build-args: VERSION=<version>` and `REVISION=<commit>` (OCI labels, `-X main.version=...`), pushed by digest. BuildKit provenance/SBOM are off here.
 4. **merge**: creates the multi-arch manifest list with the tags from `docker/metadata-action`:
 
-   | Tag | Example for `v0.1.5` |
+   | Tag | Example for `v0.2.0` |
    |---|---|
-   | `type=semver,pattern={{version}}` | `0.1.5` |
-   | `type=semver,pattern={{major}}.{{minor}}` | `0.1` |
+   | `type=semver,pattern={{version}}` | `0.2.0` |
+   | `type=semver,pattern={{major}}.{{minor}}` | `0.2` |
    | `type=raw,value=latest,enable=...` | `latest` (only on a tag push of a non-pre-release) |
 
    then attaches a **GitHub build-provenance attestation** (`actions/attest-build-provenance`), generates an SPDX SBOM (`anchore/sbom-action`) and attaches it as an **SBOM attestation** (`actions/attest-sbom`), and signs the index digest **keylessly with cosign** (the certificate names `release.yml` and the tag).
@@ -118,6 +118,7 @@ Things to know:
 - **0.1.3**: the running version is shown in the footer for signed-in users.
 - **0.1.4**: a wrong database key is reported as such (`database cannot be read with supplied key`); documentation for Windows.
 - **0.1.5**: tamper-evident audit log with an auditor role and forwarding, share file format v2, access review, sessions, account disable, GDPR export/erasure, step-up, password screening, maximum age and history, signed images with attestations, Debian 13 "trixie". Everyone signs in again after the upgrade.
+- **0.2.0**: pluggable object storage (S3-compatible, Azure Blob, Google Cloud Storage; encrypted before upload, migration, remote backup copies), optional multi-tenancy with a platform console, conversion wizard and `tenant-import`, one binary (`sendora-db` is a link to `sendora`), live password feedback. Single-tenant installations are unchanged by default.
 - While on 0.x: new features or behaviour changes → minor (`0.2.0`); fixes only → patch (`0.1.5`). Changes that require operator action (new required variable, offline migration) must be called out in the changelog.
 - Database migrations are additive only (`CONTRIBUTING.md`; the one exception is the removal of the old event log in 0.1.5), so upgrades within the same major version must not need manual database work. See [Data-Model-and-Migrations](Data-Model-and-Migrations).
 - The version string appears in:
@@ -125,10 +126,10 @@ Things to know:
   | Place | Value |
   |---|---|
   | `main.go` | `var version = "dev"` (local builds) |
-  | `Dockerfile` | `ARG VERSION=0.1.5` (default for local `docker build`, in the build and runtime stages) |
+  | `Dockerfile` | `ARG VERSION=0.2.0` (default for local `docker build`, in the build and runtime stages) |
   | release workflow | from the tag |
-  | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml` | `image: ghcr.io/mhenderik/sendora:0.1.5` |
-  | `deploy/compose/.env.example` | `SENDORA_VERSION=0.1.5` |
+  | `deploy/kubernetes.yaml`, `deploy/kubernetes-minimal.yaml`, `deploy/kubernetes-multi-tenant.yaml` | `image: ghcr.io/mhenderik/sendora:0.2.0` (plus the `app.kubernetes.io/version` labels in `kubernetes.yaml`) |
+  | `deploy/compose/.env.example` | `SENDORA_VERSION=0.2.0` |
   | `.github/workflows/release.yml` | example in the manual-run description |
   | `docs/quickstart-docker.md`, `docs/quickstart-kubernetes.md` and the wiki installation pages | example image tags |
 

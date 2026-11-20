@@ -1,4 +1,4 @@
-The big picture: one Go process serves the API and the embedded Vue app, stores everything in one SQLCipher database plus a data directory, and runs its own background jobs.
+The big picture: one Go process serves the API and the embedded Vue app, stores everything in one SQLCipher database plus a data directory (share files optionally in an object store), and runs its own background jobs. Optionally (0.2.0) the same process serves many tenants, each with its own database and server instance.
 
 See also: [Code layout](Code-Layout) · [Request flow](Request-Flow) · [Data model and migrations](Data-Model-and-Migrations)
 
@@ -11,6 +11,7 @@ See also: [Code layout](Code-Layout) · [Request flow](Request-Flow) · [Data mo
 | SPA fallback | [`internal/app/server.go`](https://github.com/mhenderik/sendora/blob/main/internal/app/server.go) → `spa` | Any non-`/api/` path serves a file from the embed or `index.html`, with the SPA Content-Security-Policy (`spaCSP`). Unknown `/api/...` paths answer JSON 404. |
 | Router | `internal/app/server.go` → `Router` | [chi v5](https://github.com/go-chi/chi). All API routes are under `/api`. |
 | Version | `main.go` → `var version = "dev"` | Set at build time with `-ldflags`. |
+| Offline tool | `main.go` → `internal/dbcli` | Since 0.2.0 `sendora db <command>`, or the binary started as `sendora-db` (a link in the image), runs the offline tool; there is no second binary. |
 | Health check | `healthcheck.go` | `sendora healthcheck` (the only argument) asks `http://127.0.0.1:$PORT/api/health` with a 2-second timeout and exits 0 or 1; the container `HEALTHCHECK` uses it instead of `wget`. |
 
 Startup order in `main`:
@@ -50,7 +51,11 @@ Stop: on SIGINT/SIGTERM `GracefulStop` cancels the jobs, shuts the HTTP server d
 +------------------------|-----------------------------------------|------------------+
                          v                                         v
             DATA_DIR/sendora.db (SQLCipher 4.20.0)   DATA_DIR/shares, uploads, backups, ...
+                                                     or (0.2.0) object store: S3 / Azure / GCS
+                                                     (ciphertext only, files/<32 hex>)
 ```
+
+In multi-tenant mode a `TenantHost` sits in front: it routes each request by host to one `app.Server` per tenant (each with its own `store.Store` on `tenants/<id>/sendora.db`) or to the platform console (`platform.db`); unknown hosts get a plain 404.
 
 ## Database: SQLCipher with ONE pooled connection
 
@@ -105,6 +110,10 @@ The stored secret is `JWT_SECRET` or, if unset, a random value stored as setting
 | Audit chain check | `RunJobs` | One full verification of the audit chain in the background at start (in chunks); status requests then verify only new records. |
 | Download notification outbox | `RunDownloadMail` (`internal/app/mail.go`) | One worker, wakes every second or on `downloadMailWake`; persistent queue in `download_mail_outbox`. |
 | Mail queue | `queueMail` (`internal/app/mailguard.go`) | 4 goroutines reading a 256-slot channel; full queue drops the message with a log line. |
+| Storage deletion queue | `storage.go` | Deletes queued remote objects (`storage_pending_deletes`) right after a change and at every maintenance run; failures retried with a growing delay (10 minutes up to 6 hours). |
+| Storage migration | `storage.go` | One background job at a time from Admin → Storage: copy, verify, switch, delete the source after 15 minutes; progress in `storage_migrations`. |
+| Remote backup copy | `jobs.go` / `storage.go` | With `backup_remote_enabled`, uploads each automatic backup to `<prefix>backups/` and prunes remote copies beyond `backup_keep`. |
+| Tenant maintenance (multi-tenant) | `mt_host.go` | Every open tenant runs the workers above; every `tenant_maintenance_hours` idle tenants are opened briefly so their jobs run and counts are recorded; idle tenants are closed after `tenant_idle_minutes`. |
 | Audit forwarding | `audit_forward.go` | One goroutine per configured destination (stdout, syslog, webhook), 10,000-record queue each, retry with backoff, chain-head heartbeat every 5 minutes. Never blocks a request. |
 
 The audit log itself is written **synchronously** in the request (`auditWrite` → `store.AuditAppend`), not by a background writer. See [Audit log](Audit-Log).
@@ -128,7 +137,23 @@ DATA_DIR/
                           .pending-* (backup in progress), .import-* (import upload/prepare temp)
   branding/               logo.<ext>, favicon.<ext>
   backgrounds/            uploaded login backgrounds (random hex names)
+  multitenant-pending.json  a conversion scheduled in Admin → Multi-tenant (0600; until the next start)
 ```
+
+With an object store (0.2.0) new share files go to `<prefix>files/<32 hex>` in the bucket instead of `shares/<long_id>/` (the empty share directory is still created: it keeps link IDs unique); every `files` row names its location (`storage_id`, `object_key`). Upload staging, download snapshots, branding, the database and local backups stay in `DATA_DIR`. See [Storage backends](Storage-Backends).
+
+In multi-tenant mode (0.2.0) `DATA_DIR` looks different:
+
+```
+DATA_DIR/
+  platform.db             platform database (tenants, domains, storage decisions, administrators, platform audit log)
+  sendora-mode.json       mode and base domain stored by the conversion or the console
+  tenants/<tenant id>/    one directory per tenant with exactly the single-tenant layout above
+  tenant-import.json      journal of a running tenant-import
+  pre-tenant-import-<time>/  originals kept after a conversion (remove once checked)
+```
+
+Each tenant is served by its own `app.Server` with its own store, opened on the first request and closed when idle; `app.TenantHost` routes by host and serves the console on `admin.<base domain>`. See [Multi-tenant](Multi-Tenant).
 
 In memory only (lost on restart, by design): rate-limit buckets, failed-attempt counters before a ban, used MFA token IDs, WebAuthn challenges, download-mail throttle, step-up confirmations, the audit forwarding queues and the incremental audit verification position. Persistent bans are in `ip_bans`.
 
@@ -136,4 +161,4 @@ The database key is **never** in `DATA_DIR`: it comes from `SENDORA_DB_KEY_FILE`
 
 ## Single instance
 
-Sendora assumes one process per data directory: in-memory rate limits and locks, a single SQLite writer, and startup cleanup of `.verified-download-*` and `.deleting-*` (`New`) would all break with two replicas on the same volume.
+Sendora assumes one process per data directory (also in multi-tenant mode, where one process serves all tenants): in-memory rate limits and locks, a single SQLite writer, and startup cleanup of `.verified-download-*` and `.deleting-*` (`New`) would all break with two replicas on the same volume.

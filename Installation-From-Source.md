@@ -115,7 +115,7 @@ The `sqlcipher` stage of the Dockerfile is a complete Go 1.26 + SQLCipher 4.20.0
 docker build --target sqlcipher -t sendora-sqlcipher .
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
   -e CGO_ENABLED=1 -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gomod -e GOFLAGS=-buildvcs=false \
-  sendora-sqlcipher sh -c 'go build -trimpath -o sendora . && go build -trimpath -o sendora-db ./cmd/sendora-db'
+  sendora-sqlcipher sh -c 'go build -trimpath -o sendora . && ln -sf sendora sendora-db'
 ```
 
 Build the frontend first (next section). The resulting binaries link against `libsqlcipher.so.0` in `/usr/local/lib`, so they run in that container or on a Debian 13 (trixie)-compatible system with the same library installed (option B). The [Docker image](Docker-Deployment#the-image) is the ready-made result of this route.
@@ -143,11 +143,11 @@ npm --prefix web ci
 npm --prefix web run build          # creates web/dist
 
 go build -trimpath -o sendora .
-go build -trimpath -o sendora-db ./cmd/sendora-db
+ln -sf sendora sendora-db          # optional: the offline tool is also "./sendora db"
 ```
 
-- The binaries `sendora` and `sendora-db` in the repository root are git-ignored, as are `web/dist/` and `web/node_modules/`.
-- To embed a version number (shown in the footer to signed-in users and to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.1.5"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
+- Since 0.2.0 there is **one binary**: the offline tool is part of `sendora` and runs as `sendora db <command>`, or as `sendora-db <command>` when started through a link of that name (the image installs `/usr/local/bin/sendora-db` → `/sendora`). `sendora` and `sendora-db` in the repository root are git-ignored, as are `web/dist/` and `web/node_modules/`.
+- To embed a version number (shown in the footer to signed-in users and to administrators under Statistics; otherwise `dev`), add `-ldflags "-X main.version=0.2.0"`. The release image uses `-ldflags "-s -w -X main.version=${VERSION}"`.
 - Frontend changes require a new frontend build **and** recompiling the executable, because the files are embedded.
 - The Go executable is dynamically linked against SQLCipher; it is not a static binary.
 
@@ -259,7 +259,7 @@ More on the development workflow: [Development Setup](Development-Setup) and [Fr
 
 ## The offline tool sendora-db
 
-`sendora-db` ([`cmd/sendora-db/main.go`](https://github.com/mhenderik/sendora/blob/main/cmd/sendora-db/main.go)) performs explicit **offline** operations on a database file. It never replaces a live database, swaps files or restarts anything.
+`sendora-db` ([`internal/dbcli`](https://github.com/mhenderik/sendora/blob/main/internal/dbcli/main.go), part of the `sendora` binary since 0.2.0: `sendora db <command>`, or `sendora-db <command>` through a link) performs explicit **offline** operations on a database file. It never replaces a live database, swaps files or restarts anything.
 
 - Build it with the same SQLCipher/CGO environment as the server (see above). The Docker image also contains it as `/usr/local/bin/sendora-db`, for use in an isolated one-off container ([Docker](Docker-Deployment#offline-maintenance-with-sendora-db), [Kubernetes](Kubernetes-Deployment#offline-maintenance-with-sendora-db)).
 - **Stop Sendora before using it** on application storage. Do not run it against a database that a running server uses.
@@ -268,7 +268,7 @@ More on the development workflow: [Development Setup](Development-Setup) and [Fr
 ### Usage
 
 ```text
-sendora-db keygen|migrate|backup|snapshot-plaintext|verify|verify-files|audit-verify|mfa-reset [flags]
+sendora-db keygen|migrate|backup|snapshot-plaintext|verify|verify-files|audit-verify|mfa-reset|storage-migrate|tenant-import|platform-admin-reset [flags]
 ```
 
 | Flag | Meaning | Default |
@@ -283,6 +283,15 @@ sendora-db keygen|migrate|backup|snapshot-plaintext|verify|verify-files|audit-ve
 | `-names` | for `verify-files`: also print share and file names (sensitive) | `false` |
 | `-all` | for `verify-files`: list every row, not only problems | `false` |
 | `-progress` | for `verify-files`: progress on stderr | only when stderr is a terminal |
+| `-dry-run` | for `storage-migrate`: only print the target and the number of files | `false` |
+| `-tenant` | multi-tenant: operate on this tenant's database; the key is derived from `-key-file` (the master key) | none |
+| `-legacy-root` | multi-tenant: the tenant was imported from a single-tenant installation, its files and audit chain use the old key (`verify-files`, `audit-verify`; with `-source-key-file` for a tenant copied with `-from`) | `false` |
+| `-slug`, `-name` | for `tenant-import`: subdomain and display name of the new tenant | none, the subdomain |
+| `-source-key-file` | for `tenant-import`: key of the single-tenant database when it differs from `-key-file` | none |
+| `-from` | for `tenant-import`: copy the single-tenant `DATA_DIR` at this path (another host; only read) | none |
+| `-custom-domain` | for `tenant-import`: the old host name, added as a verified custom domain | none |
+| `-abort` | for `tenant-import`: undo an unfinished conversion | `false` |
+| `-mfa`, `-password` | for `platform-admin-reset`: remove the authenticator, set a temporary password | `false` |
 
 Flags come after the command. Positional arguments are rejected (`unexpected arguments`). On error the tool prints the message to standard error and exits with status 1.
 
@@ -299,7 +308,10 @@ The key file is checked exactly as by the server: a regular file without group-w
 | `migrate` | `-source`, `-destination`, key | Exports a **plaintext** database into a new **encrypted** database with the key, verifying schema and content equivalence, integrity and encryption. The source is unchanged. | `Encrypted export verified. Source unchanged; no replacement or restart performed.` |
 | `verify-files` | `-source`, key | Checks every stored share file against its database row: header, size, file ID, every chunk tag and the SHA-256; lists files on disk without a row. Reads only. Statuses: `ok`, `plain-legacy`, `bad-header`, `size-mismatch`, `id-mismatch`, `tag-fail@chunkN`, `sha-mismatch`, `missing`. Exit status 1 on any problem or orphan. | only problems and a summary line (row IDs and path hashes, no names unless `-names`) |
 | `audit-verify` | `-source`, key | Verifies the whole tamper-evident audit chain offline. Exit status 1 on a break. | `Audit chain verified: N records, last seq N, checkpoint seq N.` or `Audit chain BROKEN at seq N (reason).` |
-| `mfa-reset` | `-source`, `-user`, key | For the named (non-guest) user, case-insensitive: removes all TOTP authenticators, recovery codes and passkeys/security keys, signs out all sessions (refresh tokens), and clears login failures and lockout. Writes to the database. | `All multi-factor factors and sessions of the user were removed. Stop the application before running this offline step.` |
+| `mfa-reset` | `-source`, `-user`, key | For the named (non-guest) user, case-insensitive: removes all TOTP authenticators, recovery codes and passkeys/security keys, signs out all sessions (refresh tokens), and clears login failures and lockout. Writes to the database. Not audited. | `All multi-factor factors and sessions of the user were removed. Stop the application before running this offline step.` |
+| `storage-migrate` | `-source`, key, optional `-data-dir`, `-dry-run` | Copies every file that is not in the configured storage location to it, verifies each copy completely, switches the record and deletes the source (0.2.0). The target is the storage configuration in the database, overridden by the `SENDORA_STORAGE_*` variables. Audited (actor `sendora-db`). See [Storage backends](Storage-Backends#migration). | progress and a summary; exit status 1 when a file failed |
+| `tenant-import` | `-data-dir`, `-key-file`, `-slug`, optional `-name`, `-source-key-file`, `-from`, `-custom-domain`, `-abort` | Converts a single-tenant data directory into a tenant of a multi-tenant installation, or copies one from another host with `-from` (0.2.0). Verified, resumable, abortable, audited. See [Multi-tenant](Multi-Tenant#tenant-import). | the steps and the new tenant ID |
+| `platform-admin-reset` | `-data-dir`, `-key-file`, `-user`, `-mfa` and/or `-password` | Multi-tenant: removes a platform administrator's authenticator and/or sets a temporary password (printed once), unlocks the account and ends its sessions (0.2.0). Audited as `platform_admin_offline_reset`. | the temporary password, when requested |
 
 Other error messages: `source is required`, `destination is required`, `user is required`, `key-file is required; use a path outside the data volume and source tree`, `unknown command`, plus the key file errors listed under [Troubleshooting](#troubleshooting).
 

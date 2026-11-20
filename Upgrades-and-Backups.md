@@ -16,6 +16,8 @@ This page is for administrators. For the database schema and migrations see [Dat
 - [Offline plaintext-to-SQLCipher migration](#offline-plaintext-to-sqlcipher-migration)
 - [Moving between local and Docker storage](#moving-between-local-and-docker-storage)
 - [Upgrades](#upgrades)
+- [Upgrading to 0.2.0](#upgrading-to-020)
+- [Backups with object storage and multi-tenancy](#backups-with-object-storage-and-multi-tenancy)
 - [Upgrading to 0.1.5](#upgrading-to-015)
 - [sendora-db command reference](#sendora-db-command-reference)
 
@@ -31,11 +33,12 @@ All state lives in `DATA_DIR` (in the container: `/data`). Accounts survive rest
 | --- | --- |
 | `sendora.db` | The SQLCipher-encrypted database: accounts, bcrypt password hashes, settings, provider links and secrets, share and file metadata, tokens, download history, mail queue, audit log |
 | `sendora.db-wal`, `sendora.db-shm` | SQLite write-ahead log and coordination files, when present |
-| `shares/<share id>/` | The published files, one folder per share |
+| `shares/<share id>/` | The published files, one folder per share (with an [object store](Storage-Backends) only empty folders; the files are in the bucket) |
 | `uploads/` | Parts of uploads that are not finished yet |
 | `branding/`, `backgrounds/` | Uploaded logo, favicon and background images |
 | `backups/` | Database-only backups (manual, automatic, pre-import), plus temporary `.pending-*` and `.import-*` files while a backup or import is being prepared |
 | `.verified-download-*` | Private temporary download snapshots, removed after serving or at the next start after a crash |
+| `platform.db`, `tenants/<id>/`, `sendora-mode.json` | Only in [multi-tenant mode](Multi-Tenant): the platform database, one directory per tenant with the layout above, and the stored mode |
 
 Sendora creates its main directories with mode `0700` and the database and managed files with mode `0600` where it can.
 
@@ -70,9 +73,10 @@ Use volume or disk encryption and restricted access for the whole data directory
 | Item | Built-in database backup | Full backup |
 | --- | --- | --- |
 | Accounts, settings, shares metadata | yes | yes |
-| Shared files (`shares/`) | **no** | yes |
+| Shared files (`shares/`) | **no** | yes (local backend only; files in an object store are protected by the provider's durability, versioning and your bucket policy) |
 | Upload parts (`uploads/`) | no | yes (optional) |
 | Branding and backgrounds | **no** | yes |
+| Remote copy in the object store (`backup_remote_enabled`) | yes (automatic backups) | — |
 | Database key | no | no: back up separately |
 | External `JWT_SECRET`, deployment configuration | no | no: back up separately |
 
@@ -270,7 +274,7 @@ See [Docker-Deployment](Docker-Deployment).
 
 ### Docker Compose
 
-The Compose files in [`deploy/compose/`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/README.md) use the published image. Set the new version in `.env` (`SENDORA_VERSION=0.1.5`), then:
+The Compose files in [`deploy/compose/`](https://github.com/mhenderik/sendora/blob/main/deploy/compose/README.md) use the published image. Set the new version in `.env` (`SENDORA_VERSION=0.2.0`), then:
 
 ```sh
 docker compose pull
@@ -290,7 +294,7 @@ See [Kubernetes-Deployment](Kubernetes-Deployment).
 
 ### From source
 
-Build the new version as described in [Installation-From-Source](Installation-From-Source), stop the old process, replace the binary (and `sendora-db`), and start it again with the same configuration.
+Build the new version as described in [Installation-From-Source](Installation-From-Source), stop the old process, replace the binary, and start it again with the same configuration. Since 0.2.0 there is no separate `sendora-db` binary: remove an old one and use `sendora db <command>` or a link `sendora-db` → `sendora`.
 
 ### After the upgrade
 
@@ -298,6 +302,39 @@ Build the new version as described in [Installation-From-Source](Installation-Fr
 - Test a download of an existing share.
 - Some security or session changes can require everyone to sign in again; accounts are not affected.
 - New installations get new defaults; an upgraded database keeps its existing values (for example the old 10 GiB storage quota, see [Accounts-and-Authentication](Accounts-and-Authentication#storage-quotas)).
+
+## Upgrading to 0.2.0
+
+Read the [0.2.0 changelog](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md). What changes for an existing installation:
+
+| Topic | What to know |
+| --- | --- |
+| Default behaviour | **Nothing changes.** Files stay in `DATA_DIR/shares/` (backend `local`) and the installation stays single-tenant. Nobody is signed out. |
+| Database | Automatic additive migration: `files.storage_id`, `files.object_key` and the tables `storage_locations`, `storage_pending_deletes`, `storage_migrations`. |
+| `sendora-db` | Now part of the main binary. The image keeps `/usr/local/bin/sendora-db` (and `/sendora-db`) as links to `/sendora`, so `docker exec ... sendora-db` and Kubernetes Jobs keep working. Outside the image use `sendora db <command>`. |
+| Image | 134 MB uncompressed (41.3 MiB compressed), up from 126 MB, because of the storage SDKs. |
+| New settings | Object storage (`storage_*`, `backup_remote_enabled`) and multi-tenant variables; all optional. See [Configuration](Configuration#object-storage). |
+| Translations | The new Storage and Multi-tenant pages are in English and Dutch; other languages show English there. |
+
+Optional next steps after the upgrade:
+
+| Goal | How |
+| --- | --- |
+| Move share files to an object store | Configure Admin → Storage, test, save; then *Migrate files* (or `sendora-db storage-migrate`). Allow egress to the provider. See [Storage backends](Storage-Backends). |
+| Become a multi-tenant platform | Admin → Multi-tenant (conversion wizard) or offline `sendora-db tenant-import`. Prepare wildcard DNS and TLS first. See [Multi-tenant](Multi-Tenant#conversion-wizard). |
+
+Going back to 0.1.x is only possible with the pre-upgrade backup, and not at all for files already moved to an object store or a converted data directory.
+
+## Backups with object storage and multi-tenancy
+
+| Situation | What a complete recovery point contains |
+| --- | --- |
+| Single-tenant, `local` backend | The whole `DATA_DIR` plus the key (as above). |
+| Single-tenant, object store | `DATA_DIR` (database, local backups, branding) plus the key, **and** the bucket protected by versioning or soft delete. A database restore needs the objects it refers to; `sendora-db verify-files` reports missing objects. Optionally `backup_remote_enabled` keeps database backups next to the files. |
+| Multi-tenant | The whole `DATA_DIR` (`platform.db` and every `tenants/<id>/`), taken while stopped or from a consistent snapshot, plus the **master key**, plus each object store in use. |
+| One tenant | Its backups are in `tenants/<id>/backups/`, encrypted with the tenant key. Restore offline: stop, replace `tenants/<id>/sendora.db` (check with `sendora-db verify -source <backup> -tenant <id>`), remove `-wal`/`-shm`, start. The in-app database import is disabled for tenants. |
+
+The database key (or master key) is never uploaded to an object store. Keep its protected copy off the host.
 
 ## Upgrading to 0.1.5
 
@@ -329,5 +366,10 @@ Read the [0.1.5 changelog](https://github.com/mhenderik/sendora/blob/main/CHANGE
 | `verify-files -source <db> -data-dir <dir> [-key-file] [-json] [-all] [-names] [-progress]` | Check every stored share file (header, size, file ID, chunk tags, SHA-256) and list orphans; problems only unless `-all`; `-json` writes JSON Lines; exit status non-zero on any problem (see [Encryption](Encryption#verify-it-yourself)) |
 | `audit-verify -source <db> [-key-file] [-json]` | Verify the audit-log chain; exit status non-zero on a break (see [Audit log](Audit-Log#tamper-evidence-and-verification)) |
 | `mfa-reset -source <db> -user <name> [-key-file]` | Remove all two-step factors and sessions of one user (see [Accounts-and-Authentication](Accounts-and-Authentication#recovery)) |
+| `storage-migrate -source <db> -data-dir <dir> [-key-file] [-dry-run] [-tenant <id>]` | Move share files to the configured storage location, verified (0.2.0; see [Storage backends](Storage-Backends#migration)) |
+| `tenant-import -data-dir <dir> -key-file <master> -slug <name> [-name] [-source-key-file] [-from <old dir>] [-custom-domain] [-abort]` | Convert or copy a single-tenant installation into a tenant (0.2.0; see [Multi-tenant](Multi-Tenant#tenant-import)) |
+| `platform-admin-reset -data-dir <dir> -key-file <master> -user <name> [-mfa] [-password]` | Reset a platform administrator's authenticator and/or password (0.2.0; see [Multi-tenant](Multi-Tenant#recovery)) |
+
+`sendora-db` is the same program as `sendora` since 0.2.0 (`sendora db <command>` works too). In multi-tenant mode, `verify`, `verify-files`, `audit-verify` and `storage-migrate` take `-tenant <id>` (key derived from the master key) and, for an imported tenant, `-legacy-root`.
 
 Destinations must not exist; the tool never replaces a database.

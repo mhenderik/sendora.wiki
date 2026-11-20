@@ -21,9 +21,10 @@ The complete guide to running Sendora on Kubernetes, from a two-minute test with
 14. [Upgrades and rollbacks](#upgrades-and-rollbacks)
 15. [Backups and restore](#backups-and-restore)
 16. [Offline maintenance with sendora-db](#offline-maintenance-with-sendora-db)
-17. [Single instance rules](#single-instance-rules)
-18. [Troubleshooting](#troubleshooting)
-19. [Releases and images](#releases-and-images)
+17. [Multi-tenant deployment](#multi-tenant-deployment)
+18. [Single instance rules](#single-instance-rules)
+19. [Troubleshooting](#troubleshooting)
+20. [Releases and images](#releases-and-images)
 
 ---
 
@@ -32,7 +33,8 @@ The complete guide to running Sendora on Kubernetes, from a two-minute test with
 | Manifest | Use it for | What it contains |
 |---|---|---|
 | [`deploy/kubernetes-minimal.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-minimal.yaml) | A first try in a test or local cluster (kind, minikube, k3s, Docker Desktop, ...) | 2Gi PVC, one Deployment with a root ownership init container, a Service. Database creation is switched **on**, `APP_URL=http://localhost:8080`, access through `kubectl port-forward`. No ConfigMap, no HTTPS, no mail, no sign-in providers. |
-| [`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml) | A real deployment | Namespace, 100Gi PVC, ConfigMap, hardened Deployment (read-only root filesystem, resource limits, three probes), Service, and a commented-out HTTPS Ingress. Database creation is switched **off**. |
+| [`deploy/kubernetes.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes.yaml) | A real deployment | Namespace, 100Gi PVC, ConfigMap, hardened Deployment (read-only root filesystem, resource limits, three probes), Service, and a commented-out HTTPS Ingress. Database creation is switched **off**. Commented object storage settings (0.2.0). |
+| [`deploy/kubernetes-multi-tenant.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-multi-tenant.yaml) | A multi-tenant platform (0.2.0) | ConfigMap with `SENDORA_MULTI_TENANT` and the platform settings, 100Gi PVC, one-replica Deployment, Service, cert-manager wildcard Certificate and a wildcard Ingress. See [Multi-tenant deployment](#multi-tenant-deployment). |
 
 Both are **illustrative starting points**, not tested production deployments. Read them before applying them and adapt them to your cluster.
 
@@ -178,16 +180,16 @@ Keep the liveness and startup probes on `/api/health`, so a full disk or an old 
 
 ## Image choice and pinning
 
-- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.1.5`. This is the published release image (the full manifest says "pin a version or digest; see the releases on GitHub"); to use your own build, replace the `image:` line.
+- Use an image you trust and **pin it by version or digest**, never `latest`. Both manifests use `ghcr.io/mhenderik/sendora:0.2.0`. This is the published release image (the full manifest says "pin a version or digest; see the releases on GitHub"); to use your own build, replace the `image:` line.
 - Released images are built for `linux/amd64` and `linux/arm64` (see [Releases and images](#releases-and-images)).
 - Since 0.1.5 release images are signed with cosign (keyless) and carry build-provenance and SBOM attestations. Verify the image and pin the verified digest; the commands are in the [Hardening guide](Hardening-Guide#44-verify-the-image-signature-provenance-and-sbom). An admission policy (Kyverno, Sigstore policy-controller) can enforce the signature.
-- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.1.5@sha256:<digest>`.
+- For a digest pin: `image: ghcr.io/mhenderik/sendora:0.2.0@sha256:<digest>`.
 
 To build and push your own image:
 
 ```sh
-IMAGE=registry.example.com/sendora:0.1.5
-docker build --build-arg VERSION=0.1.5 -t "$IMAGE" .
+IMAGE=registry.example.com/sendora:0.2.0
+docker build --build-arg VERSION=0.2.0 -t "$IMAGE" .
 docker push "$IMAGE"
 ```
 
@@ -229,7 +231,7 @@ kubectl -n sendora get pvc,pods
 | Full | 100Gi | An example; size it for your files |
 | Minimal | 2Gi | Enough for a first try; Sendora's storage quota is the real limit |
 
-The volume holds the encrypted database and its WAL, every shared file (encrypted since 0.1.2), incomplete upload parts, database backups (`backups/`, seven automatic backups by default), branding and background images, and **temporary verified-download snapshots** (a ZIP or file copy made while a download is prepared). Leave headroom for those snapshots and for backups on top of the shared files. Review the CPU and memory limits for your file sizes and concurrency as well.
+The volume holds the encrypted database and its WAL, every shared file (encrypted since 0.1.2), incomplete upload parts, database backups (`backups/`, seven automatic backups by default), branding and background images, and **temporary verified-download snapshots** (a ZIP or file copy made while a download is prepared). Leave headroom for those snapshots and for backups on top of the shared files. With an object store (0.2.0) the shared files live in the bucket and the volume only needs room for the database, backups and temporary transfer data; see [Storage backends](Storage-Backends#kubernetes-and-network). Review the CPU and memory limits for your file sizes and concurrency as well.
 
 Many provisioners (hostPath, most NFS provisioners, many local-path provisioners) **do not enforce the requested size**. To really limit how much users can store, set the default storage quota under **Admin → Settings** (for example 2 GB), or in the ConfigMap as `SENDORA_DEFAULT_STORAGE_QUOTA_BYTES: "2000000000"` (bytes; default 10 GB; see [Configuration](Configuration)).
 
@@ -783,7 +785,7 @@ spec:
     seccompProfile: { type: RuntimeDefault }
   containers:
     - name: sendora-db
-      image: ghcr.io/mhenderik/sendora:0.1.5   # same image as the Deployment
+      image: ghcr.io/mhenderik/sendora:0.2.0   # same image as the Deployment
       command: ["sendora-db", "verify", "-source", "/data/sendora.db"]
       env:
         - { name: SENDORA_DB_KEY_FILE, value: /run/secrets/sendora/database.key }
@@ -811,6 +813,39 @@ kubectl -n sendora scale deployment/sendora --replicas=1
 A locked-out administrator, for example, is recovered with `command: ["sendora-db", "mfa-reset", "-source", "/data/sendora.db", "-user", "admin"]`.
 
 Since 0.1.5 the same pod can check the audit chain (`["sendora-db", "audit-verify", "-source", "/data/sendora.db"]`, add `-json` for machine output) and every stored share file (`["sendora-db", "verify-files", "-source", "/data/sendora.db", "-data-dir", "/data"]`); both exit non-zero on a problem. The pod meets the `restricted` Pod Security level and needs no network, so the default-deny NetworkPolicy does not affect it.
+
+---
+
+## Multi-tenant deployment
+
+Since 0.2.0 one Sendora pod can serve many organisations ([Multi-tenant](Multi-Tenant)). The example [`deploy/kubernetes-multi-tenant.yaml`](https://github.com/mhenderik/sendora/blob/main/deploy/kubernetes-multi-tenant.yaml) shows the pieces; replace `sendora.example.com` everywhere.
+
+| Object | Name | Notes |
+|---|---|---|
+| ConfigMap | `sendora-config` | `SENDORA_MULTI_TENANT: "true"`, `SENDORA_BASE_DOMAIN`, `SENDORA_TRUSTED_PROXIES` (the ingress controller's pod network, also for `X-Forwarded-Host`), platform settings, platform SMTP, and commented `SENDORA_PLATFORM_STORAGE_*` and `SENDORA_PLATFORM_MFA_REQUIRED` |
+| PersistentVolumeClaim | `sendora-data` | 100Gi, `ReadWriteOnce`: `platform.db` plus `tenants/<id>/` for every tenant |
+| Deployment | `sendora` | **One replica**, `Recreate`, the same hardened security context as the single-tenant manifest; master key from the `sendora-db-key` Secret; `SENDORA_DB_INITIALIZE: "false"` (set `"true"` for the very first start only, to create `platform.db`) |
+| Service | `sendora` | ClusterIP, port 80 → 8080 |
+| Certificate | `sendora-wildcard` | cert-manager, `sendora.example.com` and `*.sendora.example.com`, DNS-01 `ClusterIssuer` |
+| Ingress | `sendora` | Host `*.sendora.example.com` with the wildcard TLS secret; add a host and certificate per custom domain (HTTP-01 works for those) |
+
+```sh
+kubectl create namespace sendora
+kubectl -n sendora create secret generic sendora-db-key --from-file=database.key=./database.key
+kubectl -n sendora create secret generic sendora-platform-smtp --from-literal=password='...'
+kubectl apply -f deploy/kubernetes-multi-tenant.yaml       # first start: SENDORA_DB_INITIALIZE "true"
+kubectl -n sendora logs deploy/sendora | grep "platform console setup code"
+# open https://admin.sendora.example.com and create the first platform administrator
+```
+
+| Point | What to know |
+|---|---|
+| DNS | A wildcard record `*.sendora.example.com` to the ingress controller (covers `admin.`); custom domains need their own record plus the TXT verification record. |
+| Master key | Encrypts nothing directly; every tenant's database key is derived from it. Losing it loses all tenants: keep a protected recovery copy. |
+| NetworkPolicy | The multi-tenant example has none; reuse the `default-deny` and `sendora` policies of `deploy/kubernetes.yaml` (same labels) and allow egress to SMTP, identity providers and object stores. |
+| Restart | *Restart now* in the console re-executes the process inside the pod (`SENDORA_RESTART_MODE=exec`, default). With `exit` the container exits with code 75 and Kubernetes restarts it. |
+| Converting an existing deployment | Use Admin → Multi-tenant in the running single-tenant pod, then switch the Ingress to the wildcard host and certificate before restarting; or run `sendora-db tenant-import` in a one-off pod with the server scaled to 0 ([offline maintenance](#offline-maintenance-with-sendora-db)). |
+| Offline commands | `sendora-db platform-admin-reset`, `tenant-import`, and `verify`/`verify-files`/`audit-verify` with `-tenant <id>` run in the same kind of one-off pod as the other offline commands. |
 
 ---
 
@@ -874,10 +909,10 @@ More general problems: [Troubleshooting](Troubleshooting).
 
 ## Releases and images
 
-Pushing a version tag (for example `v0.1.5`) to the GitHub repository runs the release workflow ([`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)). It:
+Pushing a version tag (for example `v0.2.0`) to the GitHub repository runs the release workflow ([`.github/workflows/release.yml`](https://github.com/mhenderik/sendora/blob/main/.github/workflows/release.yml)). It:
 
 - runs the full test suite for that tag first, then builds the image natively for `linux/amd64` and `linux/arm64` (no emulation);
-- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.1.5`, `:0.1` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
+- publishes it to the GitHub Container Registry as `ghcr.io/mhenderik/sendora:0.2.0`, `:0.2` and `:latest` (only a newly pushed tag moves `latest`; a manual rebuild of an old version does not);
 - signs it keylessly with cosign and publishes GitHub build-provenance and SBOM (SPDX) attestations (since 0.1.5; earlier images are unsigned). A manual release never overwrites a published version.
 
 A new package on ghcr.io is **private** until its visibility is set to public in the package settings on GitHub. For a private package, create an `imagePullSecret` with a token that has `read:packages`:

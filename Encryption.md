@@ -7,6 +7,8 @@ Sendora encrypts data at rest in two layers: the database and the shared files. 
 | Database (accounts, share metadata, settings, secrets, logs) | SQLCipher 4.20.0, AES-256-CBC with HMAC-SHA512 per page | first release |
 | Database backups | Same SQLCipher format, same key | first release |
 | Shared files | Chunked AES-256-GCM, separate key per file, derived from the database key; format v2 (file bound to its database row) | 0.1.2 (v2: 0.1.5) |
+| Shared files in an object store (S3, Azure Blob, GCS) | The same encrypted format, encrypted **before** upload; random object names (`files/<32 hex>`). See [Storage backends](Storage-Backends) | 0.2.0 |
+| Tenant databases (multi-tenant mode) | SQLCipher with a per-tenant key derived from the master key (HKDF-SHA256); file keys follow from it. See [Multi-tenant](Multi-Tenant#key-derivation) | 0.2.0 |
 | Upload staging, temporary download snapshots, branding images, files uploaded before 0.1.2 | Not encrypted | |
 
 Not covered by Sendora: [end-to-end encryption](#what-this-protects-and-what-it-does-not). The server holds the key.

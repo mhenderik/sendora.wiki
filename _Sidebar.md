@@ -13,6 +13,8 @@
 
 **Run and administer**
 - [Configuration](Configuration)
+- [Storage backends](Storage-Backends)
+- [Multi-tenant](Multi-Tenant)
 - [Hardening guide](Hardening-Guide)
 - [Accounts and authentication](Accounts-and-Authentication)
 - [Audit log](Audit-Log)

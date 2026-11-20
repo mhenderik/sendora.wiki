@@ -45,7 +45,7 @@ export CGO_ENABLED=1
 npm --prefix web ci
 npm --prefix web run build          # writes web/dist (vite.config.js: outDir 'dist')
 go build -trimpath -o sendora .
-go build -trimpath -o sendora-db ./cmd/sendora-db
+ln -sf sendora sendora-db          # the offline tool is part of the binary ("./sendora db")
 ```
 
 The build also emits `web/dist/i18n-keys/keys.json` and `server-messages.json` (plugin `sendora-i18n-keys` in [`web/vite.config.js`](https://github.com/mhenderik/sendora/blob/main/web/vite.config.js)); the server reads these at runtime to validate imported translations (see [Internationalisation](Internationalisation)). Every frontend change that should end up in the binary needs a new `npm run build` **and** a new `go build`.
@@ -71,7 +71,7 @@ What the code enforces:
 |---|---|
 | `SENDORA_DB_KEY_FILE` is required; the file must be a regular file, not group-writable or world-accessible (`perm & 0027 == 0`), owned by root or the current user, exactly 32 raw bytes | `ReadDatabaseKey`, `internal/store/cipher.go` |
 | A missing database is only created with `SENDORA_DB_INITIALIZE=true`; an existing plaintext SQLite file is refused ("requires offline SQLCipher migration") | `OpenEncrypted`, `internal/store/cipher.go` |
-| `keygen` needs `-key-file` and creates it with mode 0600 | `cmd/sendora-db/main.go` |
+| `keygen` needs `-key-file` and creates it with mode 0600 | `internal/dbcli/main.go` |
 
 On the first start (no users in the database) the server logs:
 
@@ -115,7 +115,7 @@ Read directly with `os.Getenv` (all others are settings, see [Configuration-Load
 |---|---|---|---|
 | `DATA_DIR` | `./data` | `main.go` | Point at a throwaway directory |
 | `HOST` / `PORT` | `127.0.0.1` / `8080` | `main.go` | Second instance on another port (never on the same data dir) |
-| `SENDORA_DB_KEY_FILE` | required | `main.go`, `cmd/sendora-db` | Path of the throwaway key |
+| `SENDORA_DB_KEY_FILE` | required | `main.go`, `internal/dbcli` | Path of the throwaway key |
 | `SENDORA_DB_INITIALIZE` | `false` | `main.go` | `true` only on the first start |
 | `SENDORA_SETUP_CODE` | random | `internal/app/server.go` | Fixed setup code (12+ chars) |
 | `APP_URL` | empty | `internal/app/server.go` | Origin for links and origin checks; `http://localhost:5173` with Vite |
