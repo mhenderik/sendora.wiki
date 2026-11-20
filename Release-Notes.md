@@ -17,7 +17,7 @@ What is new in each Sendora release, newest first. This page covers the main fea
 - **Platform administrator safeguards**: authenticator app required by default (switchable by the owner, audited) and an offline reset with `sendora-db platform-admin-reset`.
 - **One binary and live password feedback**: `sendora-db` is now part of the `sendora` program; every password field shows a live checklist of the password rules.
 
-**Also:** tidier form layout (fields aligned at the top, hints below), code-scanning fixes for file paths and outgoing mail, new Kubernetes example `deploy/kubernetes-multi-tenant.yaml` with wildcard TLS, and updated compliance documents.
+**Also:** complete German, French and Spanish translations of the whole interface, tidier form layout (fields aligned at the top, hints below), code-scanning fixes for file paths and outgoing mail, new Kubernetes example `deploy/kubernetes-multi-tenant.yaml` with wildcard TLS, and updated compliance documents.
 
 ### Upgrade notes
 
@@ -26,7 +26,6 @@ What is new in each Sendora release, newest first. This page covers the main fea
 - `sendora-db` is now a link to `/sendora` in the image; commands and scripts keep working. When building from source, use `sendora db <command>` or create the link.
 - The image grows from 126 MB to 134 MB (about 41 MiB compressed) because of the storage libraries.
 - Files moved to an object store and a converted multi-tenant data directory cannot be used by 0.1.x: back up the volume and the key before switching.
-- The new admin pages and the platform console are in English and Dutch; German, French and Spanish show English for those texts.
 
 ## 0.1.5 (2026-11-18)
 

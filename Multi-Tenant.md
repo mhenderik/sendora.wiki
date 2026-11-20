@@ -344,4 +344,3 @@ spec:
 | One process, SQLite | Run one replica on a single `ReadWriteOnce` volume; each tenant database allows one writer at a time. |
 | Opening a tenant | A few milliseconds plus server start-up; keep `max_open_tenants` above the number of simultaneously active tenants. Each open and close writes `system_start`/`system_stop` to the tenant's audit log. |
 | Custom domains | Routed only after DNS verification; no automatic TLS certificates. |
-| Translations | The console and the new admin pages are in English and Dutch; other languages show English for those texts. |

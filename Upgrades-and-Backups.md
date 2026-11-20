@@ -314,7 +314,7 @@ Read the [0.2.0 changelog](https://github.com/mhenderik/sendora/blob/main/CHANGE
 | `sendora-db` | Now part of the main binary. The image keeps `/usr/local/bin/sendora-db` (and `/sendora-db`) as links to `/sendora`, so `docker exec ... sendora-db` and Kubernetes Jobs keep working. Outside the image use `sendora db <command>`. |
 | Image | 134 MB uncompressed (41.3 MiB compressed), up from 126 MB, because of the storage SDKs. |
 | New settings | Object storage (`storage_*`, `backup_remote_enabled`) and multi-tenant variables; all optional. See [Configuration](Configuration#object-storage). |
-| Translations | The new Storage and Multi-tenant pages are in English and Dutch; other languages show English there. |
+| Translations | German, French and Spanish are now complete for the whole interface, including the new pages. |
 
 Optional next steps after the upgrade:
 

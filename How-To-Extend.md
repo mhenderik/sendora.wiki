@@ -117,7 +117,7 @@ The frontend translates `error` texts by **exact match**: `ApiError` (`web/src/a
 
 1. Use a fixed English sentence in `jerr(w, code, "...")`. If it is reused or checked in tests, make it a `msgXxx` constant next to the handler (pattern: `msgRecentSignIn` in `auth_policy.go`, `msgMFA*` in `mfa.go`).
 2. Add the exact text to the `static` list in `web/src/i18n/server-messages.json`. Texts built with `fmt.Sprintf` go into `dynamic` with their `%s`/`%d` placeholders — those are offered for translation in Admin → Languages, but an exact-match lookup will not translate the formatted string, so prefer fixed texts.
-3. Add the Dutch translation to `web/src/i18n/nl.json` (the test `nl: every key is translated` in `web/src/i18n.test.mjs` fails otherwise). German, French and Spanish may stay partial; placeholders must match.
+3. Add the Dutch translation to `web/src/i18n/nl.json` (the test `nl: every key is translated` in `web/src/i18n.test.mjs` fails otherwise). Since 0.2.0 German, French and Spanish are complete too: add those translations as well (a missing one falls back to English). Placeholders must match.
 4. The server reads `server-messages.json` from the embedded build (`i18n-keys/server-messages.json`, emitted by `web/vite.config.js`) to know which keys an imported language may contain (`internal/app/ui_languages.go` → `knownUIKeys`).
 
 Keep secrets, addresses, tokens and internal details (hosts, paths, raw driver errors) out of error messages; they are shown to users.

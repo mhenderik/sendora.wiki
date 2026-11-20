@@ -98,7 +98,7 @@ Server-side placeholder syntax `%s %d %q %v %w` is treated like `{name}` by the 
 | File | Content |
 |---|---|
 | `web/src/i18n/nl.json` | Dutch, **complete** (enforced by test) |
-| `web/src/i18n/de.json`, `fr.json`, `es.json` | partial on purpose; missing texts fall back to English |
+| `web/src/i18n/de.json`, `fr.json`, `es.json` | complete since 0.2.0 (every key and server message); a missing text would fall back to English |
 | `web/src/i18n/languages-admin.json` | texts of the Languages admin screen, per language (`{ "nl": {...}, "de": {...} }`), merged over the language file by `merge()` in `i18n/index.js` |
 | `web/src/i18n/keys.json` | generated, see above |
 | `web/src/i18n/server-messages.json` | hand-maintained, see above |

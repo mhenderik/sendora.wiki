@@ -30,9 +30,9 @@ The repository folder [`custom-translations/`](https://github.com/mhenderik/send
 
 | Folder | Code | Language | Interface file | Email file |
 |---|---|---|---|---|
-| [`de/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/de) | `de` | Deutsch (completes the built-in German) | all texts | — (built in) |
-| [`fr/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/fr) | `fr` | Français (completes the built-in French) | all texts | — (built in) |
-| [`es/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/es) | `es` | Español (completes the built-in Spanish) | all texts | — (built in) |
+| [`de/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/de) | `de` | Deutsch (the built-in German is complete since 0.2.0; this file is an alternative) | all texts | — (built in) |
+| [`fr/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/fr) | `fr` | Français (the built-in French is complete since 0.2.0; this file is an alternative) | all texts | — (built in) |
+| [`es/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/es) | `es` | Español (the built-in Spanish is complete since 0.2.0; this file is an alternative) | all texts | — (built in) |
 | [`it/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/it) | `it` | Italiano | all texts | all 8 events |
 | [`pt-br/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/pt-br) | `pt-br` | Português (Brasil) | all texts | all 8 events |
 | [`pl/`](https://github.com/mhenderik/sendora/tree/main/custom-translations/pl) | `pl` | Polski | all texts | all 8 events |
