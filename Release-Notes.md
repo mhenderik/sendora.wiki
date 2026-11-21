@@ -2,7 +2,7 @@
 
 What is new in each Sendora release, newest first. This page covers the main features; every change, including the technical details, is in the [full CHANGELOG on GitHub](https://github.com/mhenderik/sendora/blob/main/CHANGELOG.md). Before upgrading, read [[Upgrades and backups|Upgrades-and-Backups]].
 
-## 0.2.0 (in development)
+## 0.2.0 (2026-11-21)
 
 - **Object storage**: keep share files on an S3-compatible service (AWS S3, MinIO, Cloudflare R2, Wasabi, Backblaze B2), Azure Blob Storage or Google Cloud Storage instead of the local disk, with workload identity support. See [[Storage backends|Storage-Backends]].
 - **Encrypted before upload**: files are encrypted by Sendora before they leave the server; the provider only sees ciphertext under random names, never file names, link IDs or keys.
